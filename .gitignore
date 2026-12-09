@@ -35,3 +35,7 @@ npm-debug.log
 
 AGENT*
 CLAUDE*
+# Shared agent files (committed so cloud runs can read them)
+!/AGENTS.md
+!/CLAUDE.md
+!docs/agents/

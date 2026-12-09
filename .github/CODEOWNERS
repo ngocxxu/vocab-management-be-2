@@ -1,0 +1,5 @@
+# Owner review is required for these paths.
+# Enable "Require review from Code Owners" in the branch ruleset to enforce it.
+/.github/ @ngocxxu
+/Dockerfile @ngocxxu
+/.env* @ngocxxu
