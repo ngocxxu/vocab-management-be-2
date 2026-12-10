@@ -1,0 +1,45 @@
+name: Mark task In Review
+
+# Marks a task issue in ngocxxu/global-issues as In Review.
+# Runs when a PR merges into main (the PR body must contain
+# `ngocxxu/global-issues#<n>`, see docs/cloud-runs.md), or by hand
+# (Actions > Run workflow > issue number).
+#   1. Adds the `in-review` label to the issue.
+# The label starts the cloud routine, which sets the Notion task to
+# "In review" with the Notion MCP connector (rule in docs/cloud-runs.md).
+# Secrets: GLOBAL_ISSUES_TOKEN (required).
+
+on:
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number in ngocxxu/global-issues
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  mark-in-review:
+    if: github.event_name == 'workflow_dispatch' || (github.event.pull_request.merged == true && github.event.pull_request.base.ref == 'main')
+    runs-on: ubuntu-latest
+    env:
+      PR_BODY: ${{ github.event.pull_request.body || format('ngocxxu/global-issues#{0}', inputs.issue) }}
+      GH_TOKEN: ${{ secrets.GLOBAL_ISSUES_TOKEN }}
+    steps:
+      - name: Find the task issue number
+        id: find
+        run: |
+          num=$(printf '%s\n' "$PR_BODY" | grep -oE 'ngocxxu/global-issues#[0-9]+' | head -n 1 | grep -oE '[0-9]+$' || true)
+          echo "num=$num" >> "$GITHUB_OUTPUT"
+          if [ -z "$num" ]; then
+            echo "No ngocxxu/global-issues#<n> in the PR body. Nothing to do."
+          fi
+
+      - name: Add in-review label to the issue
+        if: steps.find.outputs.num != ''
+        env:
+          ISSUE_NUM: ${{ steps.find.outputs.num }}
+        run: gh issue edit "$ISSUE_NUM" -R ngocxxu/global-issues --add-label in-review
