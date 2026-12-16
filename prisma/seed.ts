@@ -15,7 +15,7 @@ const DEFAULT_PLANS = [
     },
     {
         role: 'MEMBER' as const,
-        name: 'Member',
+        name: 'Pro',
         price: 9.99,
         priceLabel: '9.99 USD/month',
         limits: { vocabPerDay: -1, languageFolders: -1, subjects: -1, requestsPerMinute: 100 },
@@ -93,14 +93,8 @@ export class DatabaseSeeder {
         for (const plan of DEFAULT_PLANS) {
             await this.prisma.plan.upsert({
                 where: { role: plan.role },
-                update: {
-                    name: plan.name,
-                    price: plan.price,
-                    priceLabel: plan.priceLabel,
-                    limits: plan.limits as object,
-                    features: plan.features as object,
-                    sortOrder: plan.sortOrder,
-                },
+                // Insert-only: an existing plan keeps its name, price, limits and features (admin edits, and the rename migration).
+                update: {},
                 create: {
                     role: plan.role,
                     name: plan.name,

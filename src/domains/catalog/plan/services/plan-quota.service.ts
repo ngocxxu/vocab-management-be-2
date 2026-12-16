@@ -101,7 +101,7 @@ export class PlanQuotaService {
 
     /** Only a GUEST can act on the hint; a capped MEMBER would be told to upgrade to the plan they already have. */
     private limitReached(message: string, role: UserRole): PlanQuotaExceededException {
-        return new PlanQuotaExceededException(role === UserRole.GUEST ? `${message} Upgrade to Member for unlimited.` : message);
+        return new PlanQuotaExceededException(role === UserRole.GUEST ? `${message} Upgrade to Pro for unlimited.` : message);
     }
 
     private async assertVocabDailyQuota(userId: string, limit: number, role: UserRole): Promise<void> {
