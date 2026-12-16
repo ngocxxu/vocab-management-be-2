@@ -185,13 +185,13 @@ describe('PlanQuotaService plan limits', () => {
         it('tells a GUEST to upgrade', async () => {
             const { service } = createService({ plan: null, subjectCount: 5 });
 
-            await expect(service.assertCreationQuota('guest-1', UserRole.GUEST, 'subject')).rejects.toThrow('Upgrade to Member');
+            await expect(service.assertCreationQuota('guest-1', UserRole.GUEST, 'subject')).rejects.toThrow('Upgrade to Pro');
         });
 
         it('does not tell a MEMBER with a capped plan to upgrade to Member', async () => {
             const { service } = createService({ plan: { limits: { subjects: 1 }, isActive: true }, subjectCount: 1 });
 
-            await expect(service.assertCreationQuota('member-1', UserRole.MEMBER, 'subject')).rejects.not.toThrow('Upgrade to Member');
+            await expect(service.assertCreationQuota('member-1', UserRole.MEMBER, 'subject')).rejects.not.toThrow('Upgrade to Pro');
         });
     });
 
