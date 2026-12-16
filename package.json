@@ -1,6 +1,6 @@
 {
     "name": "vocab-management",
-    "version": "1.89.3",
+    "version": "1.90.0",
     "private": true,
     "packageManager": "pnpm@10.0.0",
     "engines": {
