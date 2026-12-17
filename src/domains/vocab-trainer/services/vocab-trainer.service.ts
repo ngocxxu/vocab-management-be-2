@@ -505,6 +505,7 @@ export class VocabTrainerService {
     public async create(input: VocabTrainerInput, userId: string): Promise<VocabTrainerDto> {
         assertValidTrainerCreate(input);
         assertReminderSettings(input, { mode: input.mode ?? TrainerMode.CLASSIC });
+        await this.assertVocabsOwned(input.vocabAssignmentIds ?? [], userId);
         if (input.mode === TrainerMode.FSRS) {
             return this.createFsrsTrainer(input, userId);
         }
@@ -538,6 +539,7 @@ export class VocabTrainerService {
 
         let skippedVocabIds: string[] | undefined;
         if (vocabAssignmentIds !== undefined) {
+            await this.assertVocabsOwned(vocabAssignmentIds, existing.userId);
             const uniqueVocabIds = [...new Set(vocabAssignmentIds)];
 
             await this.vocabTrainerRepository.inTransaction(async (tx) => {
@@ -624,6 +626,10 @@ export class VocabTrainerService {
         if (!source) {
             throw new VocabTrainerNotFoundException(id);
         }
+        await this.assertVocabsOwned(
+            source.vocabAssignments.map((assignment) => assignment.vocabId),
+            userId,
+        );
         if (source.mode !== TrainerMode.FSRS) {
             throw new VocabTrainerBadRequestException('Only an FSRS trainer can start a new cycle');
         }
@@ -758,6 +764,19 @@ export class VocabTrainerService {
             } catch (error: unknown) {
                 this.logger.error(`Mastery update failed after exam for vocab ${result.vocabId}: ${error instanceof Error ? error.message : String(error)}`);
             }
+        }
+    }
+
+    /** A trainer links only vocabs of its owner. A repeated id counts once; any id that is not the owner's is refused. */
+    private async assertVocabsOwned(vocabIds: string[], ownerId: string): Promise<void> {
+        const uniqueIds = [...new Set(vocabIds)];
+        if (uniqueIds.length === 0) {
+            return;
+        }
+
+        const ownedCount = await this.vocabTrainerRepository.countOwnedVocabs(uniqueIds, ownerId);
+        if (ownedCount !== uniqueIds.length) {
+            throw new VocabTrainerBadRequestException('One or more vocabs do not belong to you');
         }
     }
 

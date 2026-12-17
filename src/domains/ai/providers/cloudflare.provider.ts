@@ -37,7 +37,7 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
         const body = this.buildChatBody(modelName, messages, params);
 
         try {
-            const response = await axios.post<CloudflareApiResponse<CloudflareChatResult>>(url, body, {
+            const response = await this.postGuarded<CloudflareApiResponse<CloudflareChatResult>>(url, body, {
                 headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
                 signal: params.signal,
             });
@@ -72,7 +72,7 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
         const url = `${this.baseUrl}/${modelName}`;
 
         try {
-            const response = await axios.post<CloudflareApiResponse<CloudflareChatResult>>(
+            const response = await this.postGuarded<CloudflareApiResponse<CloudflareChatResult>>(
                 url,
                 { messages: [{ role: 'user', content: prompt }] },
                 { headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, signal: options?.signal },
@@ -101,7 +101,7 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
         const url = `${this.baseUrl}/${modelName}`;
 
         try {
-            const response = await axios.post<CloudflareApiResponse<{ text?: string }>>(url, audioBuffer, {
+            const response = await this.postGuarded<CloudflareApiResponse<{ text?: string }>>(url, audioBuffer, {
                 headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': mimeType },
             });
 

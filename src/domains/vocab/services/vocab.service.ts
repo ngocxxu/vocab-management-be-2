@@ -1076,6 +1076,13 @@ export class VocabService {
 
         const resolvedTextTargets = await Promise.all(
             updateVocabData.textTargets.map(async (target) => {
+                if (target.subjectIds?.length) {
+                    await this.resolveSubjectRefs(
+                        [...new Set(target.subjectIds)].map((id) => ({ id })),
+                        userId,
+                        role,
+                    );
+                }
                 if (!target.subjects?.length) {
                     return target;
                 }

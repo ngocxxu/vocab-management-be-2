@@ -66,12 +66,6 @@ export class UserRepository extends BaseRepository {
         });
     }
 
-    public async findBySupabaseUserId(supabaseUserId: string): Promise<User | null> {
-        return this.prisma.user.findUnique({
-            where: { supabaseUserId },
-        });
-    }
-
     public async findByEmail(email: string): Promise<User | null> {
         return this.prisma.user.findUnique({
             where: { email },

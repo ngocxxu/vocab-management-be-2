@@ -48,7 +48,7 @@ graph TB
     end
 
     subgraph "External Services"
-        SUPABASE[Supabase<br/>Auth + Storage]
+        AUTH0[Auth0<br/>Login + Management API]
         FIREBASE[Firebase FCM<br/>Push Notifications]
         AI_GEMINI[Google Gemini AI]
         AI_OPENROUTER[OpenRouter AI]
@@ -127,8 +127,7 @@ graph TB
     BULL --> DLQ
 
     %% External Service Integrations
-    SVC_AUTH --> SUPABASE
-    SVC_VOCAB --> SUPABASE
+    SVC_AUTH --> AUTH0
     QUEUE_AI --> AI_GEMINI
     QUEUE_AI --> AI_OPENROUTER
     QUEUE_AI --> AI_GROQ
@@ -154,7 +153,7 @@ graph TB
 - **Three-tier architecture**: Presentation (Controllers) → Business Logic (Services) → Data Access (Repositories)
 - **Async processing**: Bull handles 11 workload queues for AI, notifications, and reminders
 - **Real-time capabilities**: WebSocket for bidirectional communication, SSE for server-push events
-- **External dependencies**: Supabase for auth/storage, Firebase for push, multiple AI providers for flexibility
+- **External dependencies**: Auth0 for auth, Cloudinary for images, Firebase for push, multiple AI providers for flexibility
 - **Caching strategy**: Redis for rate limiting, quota tracking, and session management
 
 ---
@@ -209,7 +208,6 @@ graph TB
     end
 
     subgraph "Media Domain"
-        SUPABASE[Supabase Module<br/>Auth + Storage]
         CLOUDINARY[Cloudinary Module<br/>Image Upload]
     end
 
@@ -241,7 +239,6 @@ graph TB
     PLAN -.-> DB
 
     %% Domain interactions
-    IDENTITY_AUTH --> SUPABASE
     IDENTITY_AUTH --> USER
 
     VOCAB --> LANGUAGE
@@ -307,7 +304,7 @@ graph TB
 **Explanation:**
 
 - **Infrastructure modules** (Auth, Database, Queues) are used by all domain modules
-- **Identity domain** handles authentication via Supabase and user management
+- **Identity domain** handles authentication via Auth0 and user management
 - **Catalog domain** provides reference data (languages, folders, subjects, plans)
 - **Vocab domain** is the core business domain, depends on catalog, AI, and notifications
 - **Trainer domain** orchestrates exams, depends on vocab, AI, mastery, and reminder
@@ -371,7 +368,6 @@ erDiagram
         string avatar
         UserRole role
         boolean isActive
-        string supabaseUserId UK
         datetime createdAt
         datetime updatedAt
     }
@@ -764,22 +760,22 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant Scheduler as Scheduler Poller<br/>(Cron Job)
+    participant Scheduler as Scheduler Poller<br/>(Interval Job)
     participant DB as PostgreSQL
     participant Queue as Email Queue
     participant EmailWorker as Email Worker
     participant SMTP as Email Provider
     participant User
 
-    Note over Scheduler: Runs every 1 minute
+    Note over Scheduler: Runs every 10 seconds, claims up to 30 rows per tick
 
-    Scheduler->>DB: SELECT * FROM reminder_schedule<br/>WHERE status='PENDING'<br/>AND dueAt <= NOW()<br/>ORDER BY priority DESC, dueAt ASC<br/>LIMIT 100 FOR UPDATE SKIP LOCKED
-    DB-->>Scheduler: due reminders[]
+    Scheduler->>DB: WITH due AS (SELECT id FROM reminder_schedule<br/>WHERE status='PENDING' AND due_at <= NOW()<br/>AND (next_attempt_at IS NULL OR next_attempt_at <= NOW())<br/>ORDER BY due_at ASC, priority DESC<br/>LIMIT 30 FOR UPDATE SKIP LOCKED)<br/>UPDATE reminder_schedule SET status='CLAIMED', locked_by=instance_id, locked_at=NOW()<br/>RETURNING id
+    DB-->>Scheduler: claimed rows[]
 
-    loop For each reminder
-        Scheduler->>DB: UPDATE reminder_schedule<br/>SET status='CLAIMED', lockedBy='scheduler-1', lockedAt=NOW()
-        Scheduler->>Queue: enqueue(EMAIL_REMINDER, {reminderId})
-        Scheduler->>DB: UPDATE reminder_schedule<br/>SET status='QUEUED'
+    loop For each claimed row
+        Scheduler->>DB: UPDATE reminder_schedule<br/>SET status='QUEUED', locked_by=NULL, locked_at=NULL
+        Scheduler->>Queue: enqueue(EMAIL_REMINDER, {scheduleId})
+        Note over Scheduler,Queue: If the enqueue fails, the row goes back to PENDING
     end
 
     Queue->>EmailWorker: process job
@@ -895,7 +891,7 @@ sequenceDiagram
 
 I've reconstructed 4 comprehensive architecture diagrams for your vocabulary learning platform:
 
-1. **System Architecture**: Shows the modular monolith structure with NestJS layers, external integrations (Supabase, Firebase, AI providers), infrastructure (PostgreSQL, Redis, Bull), and real-time capabilities (WebSocket, SSE)
+1. **System Architecture**: Shows the modular monolith structure with NestJS layers, external integrations (Auth0, Firebase, AI providers), infrastructure (PostgreSQL, Redis, Bull), and real-time capabilities (WebSocket, SSE)
 
 2. **Module Interactions**: Depicts 9 domain modules with clear dependencies - Identity, Catalog, Vocab, Trainer, AI, Notification, Reminder, Media, and Platform domains
 

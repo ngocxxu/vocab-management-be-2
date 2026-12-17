@@ -28,6 +28,8 @@ export class LanguageFolderController {
     }
 
     @Get('my')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Find all language folders for the current user' })
     @ApiResponse({ status: HttpStatus.OK, isArray: true, type: LanguageFolderWithStatsDto })
     public async findMyFolders(@CurrentUser() user: User): Promise<IResponse<LanguageFolderWithStatsDto[]>> {

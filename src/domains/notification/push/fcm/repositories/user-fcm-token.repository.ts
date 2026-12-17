@@ -28,6 +28,15 @@ export class UserFcmTokenRepository extends BaseRepository {
         return this.prisma.userFcmToken.create({ data });
     }
 
+    /** A device token belongs to one user at a time: once `userId` registers it, other users' active rows for it go inactive. */
+    public async deactivateForOtherUsers(userId: string, fcmToken: string): Promise<number> {
+        const result = await this.prisma.userFcmToken.updateMany({
+            where: { fcmToken, userId: { not: userId }, isActive: true },
+            data: { isActive: false, deletedAt: new Date() },
+        });
+        return result.count;
+    }
+
     public async findManyActiveByUserId(userId: string): Promise<UserFcmToken[]> {
         return this.prisma.userFcmToken.findMany({
             where: { userId, isActive: true },

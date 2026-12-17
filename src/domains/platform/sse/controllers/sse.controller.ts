@@ -1,7 +1,8 @@
-import { CurrentUser } from '@/shared/decorators/user.decorator';
-import { Controller, Get, HttpStatus, Req, Res } from '@nestjs/common';
+import { RolesGuard } from '@/shared';
+import { CurrentUser, Roles } from '@/shared/decorators';
+import { Controller, Get, HttpStatus, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { User as UserEntity } from '@prisma/client';
+import { User as UserEntity, UserRole } from '@prisma/client';
 import { Request } from 'express';
 import { Response } from 'express';
 import { SSEService } from '../services/sse.service';
@@ -13,6 +14,8 @@ export class SSEController {
     public constructor(private readonly sseService: SSEService) {}
 
     @Get('events')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Establish SSE connection for events' })
     @ApiResponse({ status: HttpStatus.OK, description: 'SSE connection established' })
     public connect(@Req() request: Request, @Res() response: Response, @CurrentUser() user: UserEntity): void {

@@ -6,6 +6,9 @@ import { Injectable } from '@nestjs/common';
 import { Notification, NotificationAction, NotificationRecipient, NotificationType, Prisma, UserRole } from '@prisma/client';
 import { NotificationInput, TBroadcastHistoryRow } from '../dto';
 
+/** Rows returned by the notification list queries (newest first). */
+const NOTIFICATION_LIST_LIMIT = 500;
+
 /** Recipient rows per insert. Keeps one statement well under the Postgres bind-parameter limit. */
 const BROADCAST_CHUNK_SIZE = 500;
 
@@ -43,10 +46,12 @@ export class NotificationRepository extends BaseRepository {
         super(prismaService);
     }
 
+    /** Newest first, capped. ponytail: hard cap until the admin list gets cursor pagination. */
     public async findAllWithRecipients(): Promise<NotificationWithRecipients[]> {
         return this.prisma.notification.findMany({
             include: notificationInclude,
             orderBy: { createdAt: 'desc' },
+            take: NOTIFICATION_LIST_LIMIT,
         });
     }
 
@@ -75,6 +80,7 @@ export class NotificationRepository extends BaseRepository {
                 },
             },
             orderBy: { createdAt: 'desc' },
+            take: NOTIFICATION_LIST_LIMIT,
         });
     }
 

@@ -141,9 +141,9 @@ export class EmailProcessor {
             }
         }
         const reminderTitle = 'Vocab Trainer';
-        // Classic reminders use the schedule id as the idempotency key, so a retry cannot send the email twice.
-        // FSRS reminders are sent without a key, as before.
-        const idempotencyKey = isFsrsDue ? undefined : fresh.id;
+        // The schedule id is the idempotency key for every reminder, so a retry cannot send the email twice.
+        // Each FSRS daily reminder is its own schedule row, so the key is never reused for a new message.
+        const idempotencyKey = fresh.id;
 
         try {
             await this.emailService.sendReminderEmail(fresh.recipient, reminderTitle, fresh.template, data, idempotencyKey);

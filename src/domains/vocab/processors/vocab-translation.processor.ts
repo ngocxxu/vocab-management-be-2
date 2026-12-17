@@ -1,6 +1,6 @@
 import { QUEUE_CONFIG } from '@/queues/config/queue.config';
 import type { VocabTranslationJobData } from '@/queues/interfaces/job-payloads';
-import { LoggerService } from '@/shared';
+import { captureSentryException, LoggerService } from '@/shared';
 import type { AppLocale } from '@/shared/utils/locale.util';
 import { Process, Processor } from '@nestjs/bull';
 import { Injectable } from '@nestjs/common';
@@ -54,7 +54,7 @@ export class VocabTranslationProcessor {
             const translatedData = await this.translateVocab(textSource, sourceLanguageCode, targetLanguageCode, subjectIds, userId, locale);
 
             await this.updateVocabWithTranslation(vocabId, translatedData);
-            await this.vocabRepository.clearListCaches();
+            await this.clearListCachesAfterSave(vocabId, jobId);
 
             this.logger.info(`Vocab translation job ${jobId} completed successfully for vocab ${vocabId}`);
         } catch (error) {
@@ -147,6 +147,22 @@ export class VocabTranslationProcessor {
                 target: example.target,
             })),
         };
+    }
+
+    /**
+     * Runs after the translation is saved. A failure here must not reach the
+     * job's catch block: Bull would retry, and the retry would call the AI again
+     * and add a second text target for the same vocab. The cache has a TTL, so a
+     * missed clear only delays a list refresh.
+     */
+    private async clearListCachesAfterSave(vocabId: string, jobId: string): Promise<void> {
+        try {
+            await this.vocabRepository.clearListCaches();
+        } catch (error: unknown) {
+            const errorMessage = error instanceof Error ? error.message : String(error);
+            this.logger.warn(`Vocab translation job ${jobId}: list cache clear failed for vocab ${vocabId} after save: ${errorMessage}`);
+            captureSentryException(error, { tags: { 'job.name': 'vocab-translation' } });
+        }
     }
 
     private handleJobError(error: unknown, jobId: string, vocabId: string): void {

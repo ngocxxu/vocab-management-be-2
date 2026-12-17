@@ -20,7 +20,7 @@ describe('RolesGuard', () => {
     it('uses the database role when the token carries no roles', () => {
         const guard = createGuard([UserRole.ADMIN]);
         const context = createContext({
-            authUser: { id: 'user-1', email: 'user@example.com', roles: [], provider: 'supabase' },
+            authUser: { id: 'user-1', email: 'user@example.com', roles: [], provider: 'auth0' },
             currentUser: { role: UserRole.ADMIN },
         });
 
@@ -49,7 +49,7 @@ describe('RolesGuard', () => {
     it('rejects a token without roles when the database role is not allowed', () => {
         const guard = createGuard([UserRole.ADMIN]);
         const context = createContext({
-            authUser: { id: 'user-1', email: 'user@example.com', roles: [], provider: 'supabase' },
+            authUser: { id: 'user-1', email: 'user@example.com', roles: [], provider: 'auth0' },
             currentUser: { role: UserRole.GUEST },
         });
 

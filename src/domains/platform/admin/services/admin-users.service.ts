@@ -2,18 +2,17 @@ import { Auth0ManagementService } from '@/domains/identity/auth0-management';
 import type { UserDto } from '@/domains/identity/user/dto';
 import { UserNotFoundInDatabaseException } from '@/domains/identity/user/exceptions';
 import { UserIdentityRepository, UserRepository, UserTransaction } from '@/domains/identity/user/repositories';
-import { SupabaseAuthProvider } from '@/domains/media/supabase';
 import { LoggerService } from '@/shared';
 import { PaginationDto } from '@/shared/dto/pagination.dto';
 import { getPagination } from '@/shared/utils/pagination.util';
 import { Injectable } from '@nestjs/common';
-import { User, UserRole } from '@prisma/client';
+import { Prisma, User, UserRole } from '@prisma/client';
 import { AdminUsersQueryDto } from '../dto/admin-users-query.dto';
 import { UpdateAdminUserInput } from '../dto/update-admin-user.input';
 import { AdminLastActiveAdminException, AdminUserInvalidChangeException, AdminUserSelfActionException } from '../exceptions';
 import { toAdminUserDto, toAdminUserPage } from '../mappers';
 
-type UserChange = { role?: UserRole; isActive?: boolean; mcpAccess?: boolean };
+type UserChange = { role?: UserRole; isActive?: boolean; mcpAccess?: boolean; apiKeys?: Prisma.ApiKeyUpdateManyWithoutUserNestedInput };
 
 const isActiveAdmin = (user: User): boolean => user.role === UserRole.ADMIN && user.isActive;
 
@@ -22,7 +21,6 @@ export class AdminUsersService {
     public constructor(
         private readonly userRepository: UserRepository,
         private readonly userIdentityRepository: UserIdentityRepository,
-        private readonly supabaseAuth: SupabaseAuthProvider,
         private readonly auth0Management: Auth0ManagementService,
         private readonly logger: LoggerService,
     ) {}
@@ -58,6 +56,8 @@ export class AdminUsersService {
             ...(input.role !== undefined && { role: input.role }),
             ...(input.isActive !== undefined && { isActive: input.isActive }),
             ...(input.mcpAccess !== undefined && { mcpAccess: input.mcpAccess }),
+            // Deactivating a user also deletes their API keys, in the same update.
+            ...(input.isActive === false && { apiKeys: { deleteMany: {} } }),
         };
         const removesActiveAdmin = isActiveAdmin(target) && ((input.role !== undefined && input.role !== UserRole.ADMIN) || input.isActive === false);
 
@@ -74,7 +74,7 @@ export class AdminUsersService {
     }
 
     /**
-     * Permanently deletes a user from the database, then removes their Supabase and Auth0 accounts. The external
+     * Permanently deletes a user from the database, then removes their Auth0 accounts. The external
      * cleanup is best-effort and never blocks the delete: a leftover account is captured so it can be removed by
      * hand. The last active admin cannot be deleted.
      */
@@ -94,7 +94,7 @@ export class AdminUsersService {
         });
 
         // After the row is gone nothing external can block the delete; an outage only leaves an account to clean up.
-        await Promise.all([this.supabaseAuth.deleteUserBestEffort(target.id, target.supabaseUserId), this.auth0Management.deleteIdentities(target.id, identities)]);
+        await this.auth0Management.deleteIdentities(target.id, identities);
 
         this.logger.info(`admin.user.delete actor=${actor.id} target=${id} email=${target.email}`);
 

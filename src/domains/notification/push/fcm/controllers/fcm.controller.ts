@@ -1,8 +1,8 @@
-import { IResponse, LoggerService } from '@/shared';
-import { CurrentUser } from '@/shared/decorators';
-import { Body, Controller, Get, HttpStatus, Post } from '@nestjs/common';
+import { IResponse, LoggerService, RolesGuard } from '@/shared';
+import { CurrentUser, Roles } from '@/shared/decorators';
+import { Body, Controller, Get, HttpStatus, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
-import { User } from '@prisma/client';
+import { User, UserRole } from '@prisma/client';
 import { FirebaseProvider } from '../../firebase';
 import { FcmTokenDto, RegisterFcmTokenInput, SendNotificationInput, UnregisterFcmTokenInput } from '../dto';
 import { FcmService } from '../services';
@@ -18,6 +18,8 @@ export class FcmController {
     ) {}
 
     @Post('register')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Register FCM token for push notifications' })
     @ApiResponse({ status: HttpStatus.CREATED, type: FcmTokenDto })
     @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'Invalid input data' })
@@ -29,6 +31,8 @@ export class FcmController {
     }
 
     @Post('unregister')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Unregister FCM token' })
     @ApiResponse({ status: HttpStatus.OK, type: FcmTokenDto })
     @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'FCM token not found' })
@@ -42,6 +46,8 @@ export class FcmController {
     }
 
     @Get('tokens')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Get all active FCM tokens for current user' })
     @ApiResponse({ status: HttpStatus.OK, isArray: true, type: FcmTokenDto })
     @ApiResponse({ status: HttpStatus.UNAUTHORIZED, description: 'Unauthorized' })
@@ -50,6 +56,8 @@ export class FcmController {
     }
 
     @Post('test-notification')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Send test notification to current user devices' })
     @ApiResponse({ status: HttpStatus.OK, description: 'Test notification sent successfully' })
     @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'Invalid input data' })

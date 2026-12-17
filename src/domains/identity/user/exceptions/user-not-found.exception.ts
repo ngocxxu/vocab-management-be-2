@@ -1,8 +1,8 @@
 import { NotFoundException } from '@nestjs/common';
 
 export class UserNotFoundException extends NotFoundException {
-    public constructor(supabaseUserId: string) {
-        super(`User with ID ${supabaseUserId} was not found`);
+    public constructor(id: string) {
+        super(`User with ID ${id} was not found`);
     }
 }
 

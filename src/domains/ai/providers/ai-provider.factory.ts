@@ -12,48 +12,31 @@ export type AiProviderType = 'gemini' | 'openrouter' | 'groq' | 'omniroute' | 'c
 @Injectable()
 export class AiProviderFactory {
     private readonly logger = new Logger(AiProviderFactory.name);
-    private readonly providerCache = new Map<string, IAiProvider>();
+    /** Keyed by provider type only. `createProvider` ignores the user and chat model names are read without a user, so one instance per type is enough. */
+    private readonly providerCache = new Map<AiProviderType, IAiProvider>();
 
     public constructor(private readonly configService: ConfigService) {}
 
     public async getProvider(userId?: string): Promise<IAiProvider> {
-        const providerType = await this.getProviderType(userId);
-        const cacheKey = `${providerType}:${userId || 'system'}`;
-
-        if (this.providerCache.has(cacheKey)) {
-            return this.providerCache.get(cacheKey) as IAiProvider;
-        }
-
-        const provider = this.createProvider(providerType);
-        this.providerCache.set(cacheKey, provider);
-
-        return provider;
+        return this.cachedProvider(await this.getProviderType(userId));
     }
 
     public async getAudioProvider(userId?: string): Promise<IAiProvider> {
-        const providerType = await this.getAudioProviderType(userId);
-        const cacheKey = `audio:${providerType}:${userId || 'system'}`;
-
-        if (this.providerCache.has(cacheKey)) {
-            return this.providerCache.get(cacheKey) as IAiProvider;
-        }
-
-        const provider = this.createProvider(providerType);
-        this.providerCache.set(cacheKey, provider);
-
-        return provider;
+        return this.cachedProvider(await this.getAudioProviderType(userId));
     }
 
     public async getChatProvider(userId?: string): Promise<IAiProvider> {
-        const providerType = await this.getChatProviderType(userId);
-        const cacheKey = `chat:${providerType}:${userId || 'system'}`;
+        return this.cachedProvider(await this.getChatProviderType(userId));
+    }
 
-        if (this.providerCache.has(cacheKey)) {
-            return this.providerCache.get(cacheKey) as IAiProvider;
+    private cachedProvider(providerType: AiProviderType): IAiProvider {
+        const cached = this.providerCache.get(providerType);
+        if (cached) {
+            return cached;
         }
 
         const provider = this.createProvider(providerType);
-        this.providerCache.set(cacheKey, provider);
+        this.providerCache.set(providerType, provider);
 
         return provider;
     }

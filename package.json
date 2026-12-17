@@ -10,7 +10,7 @@
         "clean": "rimraf ./dist",
         "start": "node dist/server.js",
         "dev": "env-cmd -f .env nodemon",
-        "build": "npm run clean && tsc && tsc-alias -p tsconfig.json && tsc -p tsconfig.seed.json",
+        "build": "npm run clean && tsc && tsc-alias -p tsconfig.json",
         "test": "env-cmd -f .env jest --config=jest.json",
         "typecheck": "tsc --noEmit -p tsconfig.json",
         "lint": "eslint -c .eslintrc.js --ext .ts --max-warnings 0 \"src/**/*.ts\"",
@@ -24,9 +24,7 @@
         "db:seed": "prisma db seed",
         "db:reset": "prisma migrate reset",
         "db:migrate": "prisma migrate dev",
-        "db:generate": "prisma generate",
-        "auth0:seed-identities": "ts-node scripts/seed-auth0-identities.ts",
-        "auth0:link-identities": "ts-node scripts/link-auth0-identities.ts"
+        "db:generate": "prisma generate"
     },
     "prisma": {
         "seed": "ts-node prisma/seed.ts"
@@ -54,7 +52,6 @@
         "@qdrant/js-client-rest": "^1.19.0",
         "@sentry/nestjs": "^10.53.1",
         "@socket.io/redis-adapter": "^8.3.0",
-        "@supabase/supabase-js": "^2.49.10",
         "@types/multer": "^2.0.0",
         "axios": "^1.12.2",
         "bull": "4.16.5",

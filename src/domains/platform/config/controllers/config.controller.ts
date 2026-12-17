@@ -52,6 +52,7 @@ export class ConfigController {
 
     @Get('user/:key')
     @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Get user config by key' })
     @ApiResponse({ status: HttpStatus.OK, type: ConfigDto })
     @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'User config not found' })
@@ -64,6 +65,7 @@ export class ConfigController {
 
     @Put('user/:key')
     @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Update user config by key' })
     @ApiResponse({ status: HttpStatus.OK, type: ConfigDto })
     public async setUserConfig(@CurrentUser() userParam: User, @Param('key') key: string, @Body(ConfigPipe) input: ConfigInput): Promise<ConfigDto> {
@@ -77,6 +79,7 @@ export class ConfigController {
 
     @Delete('user/:key')
     @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
     @ApiOperation({ summary: 'Delete user config by key' })
     @ApiResponse({ status: HttpStatus.OK, type: ConfigDto })
     @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'User config not found' })

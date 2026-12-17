@@ -2,7 +2,7 @@ import { EmailReminderProducer } from '@/queues/producers/email-reminder.produce
 import { captureSentryException, LoggerService } from '@/shared';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
-import { ReminderScheduleStatus } from '@prisma/client';
+import { ReminderSchedule, ReminderScheduleStatus } from '@prisma/client';
 import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
 import { REMINDER_CONFIG } from '../config/reminder.config';
 import { ReminderScheduleRepository } from '../repositories/reminder-schedule.repository';
@@ -15,12 +15,17 @@ import { decideReminderRetry } from '../utils/reminder-retry.util';
 const LIVE_JOB_STATES = new Set<string>(['waiting', 'delayed', 'active', 'paused', 'stuck']);
 // Rows read per page by the stuck FSRS scan. The scan reads pages until one comes back short.
 const STUCK_FSRS_PAGE_SIZE = 50;
+// Initial reminders read per page by the missing-escalation repair, and the page cap per tick.
+const MISSING_ESCALATION_PAGE_SIZE = 20;
+const MISSING_ESCALATION_MAX_PAGES = 10;
 
 @Injectable()
 export class ReminderReconciliationService implements OnModuleDestroy {
     private stopped = false;
     // FSRS rows already reported as stuck in this process. A row leaves the set once it is no longer stuck.
     private readonly reportedStuckFsrs = new Set<string>();
+    // Where the missing-escalation scan stopped last tick. Undefined means the next scan starts at the oldest row.
+    private missingEscalationCursor: { sentAt: Date; id: string } | undefined;
 
     public constructor(
         private readonly emailReminderProducer: EmailReminderProducer,
@@ -69,6 +74,7 @@ export class ReminderReconciliationService implements OnModuleDestroy {
             // log line.
             const msg = err instanceof Error ? err.message : String(err);
             this.logger.error(`Reminder reconciliation failed: ${msg}`);
+            captureSentryException(err, { tags: { 'job.name': 'reminder-reconciliation' } });
         }
     }
 
@@ -183,14 +189,29 @@ export class ReminderReconciliationService implements OnModuleDestroy {
         }
     }
 
+    /**
+     * Reads up to MISSING_ESCALATION_MAX_PAGES pages per tick. The scan position is kept between ticks, so rows that
+     * are passed over (for example, the user already acted) do not block the rows after them. A scan that reaches the
+     * end starts again from the oldest row on the next tick. The position is in memory: a restart begins a new scan.
+     */
     private async repairMissingEscalations(): Promise<void> {
         const threshold = new Date(Date.now() - REMINDER_CONFIG.reconciliation.missingEscalationAfterMs);
-        const candidates = await this.reminderScheduleRepository.findInitialSentRemindersBefore(threshold, 20);
-        for (const initial of candidates) {
-            const childCount = await this.reminderScheduleRepository.countEscalationsForInitial(initial.id);
-            if (childCount > 0) {
-                continue;
+
+        for (let pageNo = 0; pageNo < MISSING_ESCALATION_MAX_PAGES; pageNo++) {
+            const page = await this.reminderScheduleRepository.findInitialSentRemindersBefore(threshold, MISSING_ESCALATION_PAGE_SIZE, this.missingEscalationCursor);
+            await this.backfillPage(page);
+
+            const last = page[page.length - 1];
+            if (page.length < MISSING_ESCALATION_PAGE_SIZE || !last?.sentAt) {
+                this.missingEscalationCursor = undefined;
+                return;
             }
+            this.missingEscalationCursor = { sentAt: last.sentAt, id: last.id };
+        }
+    }
+
+    private async backfillPage(candidates: ReminderSchedule[]): Promise<void> {
+        for (const initial of candidates) {
             if (!initial.sentAt) {
                 continue;
             }

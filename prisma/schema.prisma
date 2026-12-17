@@ -568,7 +568,6 @@ model User {
   /// Per-user off-switch for the public MCP endpoint, on by default. The plan decides who may use MCP (GUEST is blocked in the MCP guard); an admin turns this off to cut one user. Checked on every MCP request (#21).
   mcpAccess              Boolean                 @default(true) @map("mcp_access")
   emailConfirmed         Boolean                 @default(false) @map("email_confirmed")
-  supabaseUserId         String?                 @unique @map("supabase_user_id")
   identities             UserIdentity[]
   linkNonces             LinkNonce[]
   chatLastReadAt         DateTime?               @map("chat_last_read_at")

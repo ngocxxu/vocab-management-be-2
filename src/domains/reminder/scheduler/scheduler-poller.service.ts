@@ -1,5 +1,5 @@
 import { EmailReminderProducer } from '@/queues/producers/email-reminder.producer';
-import { LoggerService } from '@/shared';
+import { captureSentryException, LoggerService } from '@/shared';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { ReminderSchedule, ReminderScheduleStatus } from '@prisma/client';
@@ -42,6 +42,7 @@ export class SchedulerPollerService implements OnModuleDestroy {
             // would be an unhandled rejection (fatal on Node >= 15) rather than a
             // log line. Same reasoning as the other two @Interval/@Cron methods.
             this.logger.error(`SchedulerPoller tick failed: ${errorMessage(err)}`);
+            captureSentryException(err, { tags: { 'job.name': 'scheduler-poller' } });
         } finally {
             this.processing = false;
         }
