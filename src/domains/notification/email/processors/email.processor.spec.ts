@@ -208,7 +208,7 @@ describe('EmailProcessor.handleReminderScheduleEmail: idempotency key', () => {
         expect(emailService.sendReminderEmail).toHaveBeenCalledWith('learner@example.com', 'Vocab Trainer', 'exam_reminder', expect.any(Object), 's1');
     });
 
-    it('sends an FSRS reminder without an idempotency key', async () => {
+    it('sends an FSRS reminder with its schedule id as the idempotency key, so a retry cannot send it twice', async () => {
         // Arrange
         const { processor, emailService } = createFakes({ row: { template: 'fsrs_due_reminder' }, fsrs: { send: true, data: { firstName: 'Ann' } } });
 
@@ -217,7 +217,7 @@ describe('EmailProcessor.handleReminderScheduleEmail: idempotency key', () => {
 
         // Assert
         const [, , , , idempotencyKey] = emailService.sendReminderEmail.mock.calls[0] ?? [];
-        expect(idempotencyKey).toBeUndefined();
+        expect(idempotencyKey).toBe('s1');
     });
 });
 

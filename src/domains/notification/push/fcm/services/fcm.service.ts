@@ -13,6 +13,12 @@ export class FcmService {
     ) {}
 
     public async registerToken(user: User, input: RegisterFcmTokenInput): Promise<FcmTokenDto> {
+        // The device now belongs to this user, so the previous owner must stop receiving its pushes.
+        const released = await this.userFcmTokenRepository.deactivateForOtherUsers(user.id, input.fcmToken);
+        if (released > 0) {
+            this.logger.info(`Released FCM token from ${released} other user(s)`);
+        }
+
         const existingToken = await this.userFcmTokenRepository.findByUserAndToken(user.id, input.fcmToken);
 
         if (existingToken) {

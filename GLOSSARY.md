@@ -42,7 +42,7 @@ _Avoid_: Account (ambiguous with the login at the provider), Profile
 
 **Identity**:
 One external login (a token issuer plus the subject that issuer assigns) mapped to exactly one User. Found only by issuer + subject, never by email. A valid token whose Identity is not mapped yet is rejected as not provisioned.
-_Avoid_: Login, Auth user, Supabase user
+_Avoid_: Login, Auth user
 
 **Provisioning**:
 Creating a User, together with its first Identity, the first time a verified login arrives with no mapped Identity. Happens once per login and is safe to repeat.

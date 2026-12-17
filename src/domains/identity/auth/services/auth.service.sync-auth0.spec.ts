@@ -53,7 +53,7 @@ function createStore() {
         }),
     };
     const logger = { info: jest.fn() } as unknown as LoggerService;
-    const service = new AuthService(userRepository as unknown as UserRepository, {} as never, logger, identityRepository as unknown as UserIdentityRepository);
+    const service = new AuthService(userRepository as unknown as UserRepository, logger, identityRepository as unknown as UserIdentityRepository);
     return { service, users, identities, userRepository };
 }
 
@@ -129,11 +129,5 @@ describe('AuthService.syncAuth0User', () => {
 
         expect(user.firstName).toBe('grace.hopper');
         expect(user.lastName).toBe('');
-    });
-
-    it('refuses anything that is not an Auth0 identity', async () => {
-        const { service } = createStore();
-
-        await expect(service.syncAuth0User({ id: 'sb-1', email: 'a@b.c', roles: [], provider: 'supabase' })).rejects.toBeInstanceOf(AuthForbiddenException);
     });
 });

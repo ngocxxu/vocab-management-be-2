@@ -3,7 +3,7 @@ export interface AuthUser {
     id: string;
     email: string | null;
     roles: string[];
-    provider: 'auth0' | 'supabase';
+    provider: 'auth0';
     /** Token issuer (`iss`). Set for Auth0 tokens. */
     issuer?: string;
     /** Token subject (`sub`). Set for Auth0 tokens; never used as the internal user id. */

@@ -53,17 +53,6 @@ describe('GlobalAuthGuard', () => {
         await expect(guard.canActivate(context(newRequest()))).rejects.toBeInstanceOf(UnauthorizedException);
     });
 
-    it('lets an unsynced Supabase user through without a current user', async () => {
-        const supabaseUser: AuthUser = { id: 'sb-1', email: null, roles: [], provider: 'supabase' };
-        const { guard } = createGuard({ authUser: supabaseUser });
-        const request = newRequest();
-
-        await guard.canActivate(context(request));
-
-        expect(request.authUser).toEqual(supabaseUser);
-        expect(request.currentUser).toBeUndefined();
-    });
-
     it('lets an unmapped Auth0 identity through only on routes that allow it', async () => {
         const resolveLocalUser = jest.fn().mockResolvedValue(null);
         const { guard } = createGuard({ resolveLocalUser, allowUnprovisioned: true });

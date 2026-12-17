@@ -61,7 +61,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
         const modelName = await this.getModelName(userId);
 
         try {
-            const response = await axios.post(
+            const response = await this.postGuarded(
                 this.chatUrl,
                 {
                     model: modelName,
@@ -108,7 +108,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
             formData.append('language', sourceLanguage);
 
             const headers = formData.getHeaders() as Record<string, string>;
-            const response = await axios.post<{ text?: string }>(this.transcriptionsUrl, formData, {
+            const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, {
                 headers: {
                     Authorization: `Bearer ${this.apiKey}`,
                     ...headers,
@@ -230,7 +230,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
         formData.append('language', sourceLanguage);
 
         const headers = formData.getHeaders() as Record<string, string>;
-        const response = await axios.post<{ text?: string }>(this.transcriptionsUrl, formData, {
+        const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, {
             headers: {
                 Authorization: `Bearer ${this.apiKey}`,
                 ...headers,

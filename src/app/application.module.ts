@@ -13,7 +13,6 @@ import { AuthModule as IdentityAuthModule } from '@/domains/identity/auth';
 import { UserModule } from '@/domains/identity/user';
 import { McpModule } from '@/domains/mcp';
 import { CloudinaryModule } from '@/domains/media/cloudinary';
-import { SupabaseModule } from '@/domains/media/supabase';
 import { EmailModule, NotificationModule } from '@/domains/notification';
 import { AdminModule } from '@/domains/platform/admin';
 import { ConfigModule } from '@/domains/platform/config';
@@ -66,7 +65,6 @@ import { envConfigLoaders, validationSchema } from '../config';
                 storage: new ThrottlerStorageRedisService(configService.getOrThrow<string>('redis.url')) as unknown as ThrottlerStorage,
             }),
         }),
-        SupabaseModule,
         SharedModule,
         AppAuthModule,
         IdentityAuthModule,

@@ -55,10 +55,6 @@ export class UserDto {
     @IsBoolean()
     public readonly isActive: boolean;
 
-    @ApiProperty({ description: 'Supabase user ID', example: 'supabase-uuid' })
-    @IsString()
-    public readonly supabaseUserId: string;
-
     @ApiProperty({ description: 'Whether the account has an email/password credential set', example: false })
     @Type(() => Boolean)
     @IsBoolean()
@@ -69,7 +65,7 @@ export class UserDto {
     @IsBoolean()
     public readonly mcpAccess: boolean;
 
-    public constructor(entity: User, providers?: string[]) {
+    public constructor(entity: User, hasPassword = false) {
         this.id = entity.id;
         this.email = entity.email;
         this.phone = entity.phone ?? undefined;
@@ -81,7 +77,6 @@ export class UserDto {
         this.role = entity.role;
         this.isActive = entity.isActive;
         this.mcpAccess = entity.mcpAccess;
-        this.supabaseUserId = entity.supabaseUserId ?? '';
-        this.hasPassword = (providers ?? []).includes('email');
+        this.hasPassword = hasPassword;
     }
 }

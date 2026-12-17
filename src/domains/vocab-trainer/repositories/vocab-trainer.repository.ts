@@ -401,6 +401,11 @@ export class VocabTrainerRepository extends BaseRepository {
         };
     }
 
+    /** How many of these vocab ids belong to the user. The caller compares the count with the number of distinct ids it sent. */
+    public async countOwnedVocabs(ids: string[], userId: string): Promise<number> {
+        return this.prisma.vocab.count({ where: { id: { in: ids }, userId } });
+    }
+
     public async findByIds(ids: string[], userId?: string): Promise<VocabTrainer[]> {
         const where: Prisma.VocabTrainerWhereInput = {
             id: { in: ids },

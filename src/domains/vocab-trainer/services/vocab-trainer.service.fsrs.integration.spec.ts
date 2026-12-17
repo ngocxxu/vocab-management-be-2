@@ -600,6 +600,66 @@ describeWithDb('VocabTrainerService FSRS enrollment (real Postgres)', () => {
         expect(deleted.count).toBe(1);
     });
 
+    describe('vocab ownership', () => {
+        let strangerVocabId: string;
+
+        beforeEach(async () => {
+            const stranger = await prisma.user.create({ data: { email: `fsrs-trainer-spec-stranger-${Date.now()}@example.com`, firstName: 'S', lastName: 'T' } });
+            const strangerFolder = await prisma.languageFolder.create({
+                data: { name: 'stranger', folderColor: '#000', userId: stranger.id, sourceLanguageCode: 'en', targetLanguageCode: 'vi' },
+            });
+            const vocab = await prisma.vocab.create({
+                data: { textSource: 'stranger-word', sourceLanguageCode: 'en', targetLanguageCode: 'vi', userId: stranger.id, languageFolderId: strangerFolder.id },
+            });
+            strangerVocabId = vocab.id;
+        });
+
+        test('a Classic create that links another user vocab is refused and creates no trainer', async () => {
+            // Act
+            const attempt = service.create(input({ mode: 'CLASSIC', questionType: QuestionType.MULTIPLE_CHOICE, vocabAssignmentIds: [words[0], strangerVocabId] }), user.id);
+
+            // Assert
+            await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+            expect(await prisma.vocabTrainer.count({ where: { userId: user.id } })).toBe(0);
+        });
+
+        test('an FSRS create that links another user vocab is refused and creates no trainer or card', async () => {
+            // Act
+            const attempt = service.create(input({ vocabAssignmentIds: [words[0], strangerVocabId] }), user.id);
+
+            // Assert
+            await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+            expect(await prisma.vocabTrainer.count({ where: { userId: user.id } })).toBe(0);
+            expect(await prisma.vocabFsrsCard.count({ where: { vocabId: strangerVocabId } })).toBe(0);
+        });
+
+        test('an update that adds another user vocab is refused and keeps the old words', async () => {
+            // Arrange
+            const trainer = await service.create(input({ vocabAssignmentIds: [words[0]] }), user.id);
+
+            // Act
+            const attempt = service.update(trainer.id, input({ vocabAssignmentIds: [words[0], strangerVocabId] }), user.id);
+
+            // Assert
+            await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+            expect(await prisma.vocabTrainerWord.count({ where: { vocabTrainerId: trainer.id } })).toBe(1);
+            expect(await prisma.vocabTrainerWord.count({ where: { vocabId: strangerVocabId } })).toBe(0);
+        });
+
+        test('a clone is refused when its source already links another user vocab', async () => {
+            // Arrange: the link is written straight to the table, as rows written before this check would look
+            const original = await service.create(input({ vocabAssignmentIds: [words[0]] }), user.id);
+            await prisma.vocabTrainerWord.create({ data: { vocabTrainerId: original.id, vocabId: strangerVocabId } });
+
+            // Act
+            const attempt = service.clone(original.id, { name: 'Second round' }, user.id);
+
+            // Assert
+            await expect(attempt).rejects.toBeInstanceOf(BadRequestException);
+            expect(await prisma.vocabTrainer.count({ where: { userId: user.id } })).toBe(1);
+        });
+    });
+
     describe('removeVocab', () => {
         test('removes the word from the trainer, its cards go and the other cards stay', async () => {
             // Arrange

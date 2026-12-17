@@ -1,5 +1,10 @@
+import { externalBreakerOptions } from '@/shared/utils/circuit-breaker.util';
 import { Injectable, Logger } from '@nestjs/common';
+import CircuitBreaker from 'opossum';
 import { Resend } from 'resend';
+
+/** Resend answers a failed send with an `error` value, not a throw. Sends are guarded so a Resend outage fails fast. */
+const MAIL_CALL_TIMEOUT_MS = 10_000;
 
 export type SendMailInput = {
     from: string;
@@ -21,6 +26,7 @@ function toSendError(failure: ResendFailure): Error & { statusCode: number | nul
 export class MailProvider {
     private readonly resend: Resend;
     private readonly logger = new Logger(MailProvider.name);
+    private readonly breaker = new CircuitBreaker(async (send: () => Promise<void>) => send(), externalBreakerOptions(MAIL_CALL_TIMEOUT_MS));
 
     public constructor() {
         this.resend = new Resend(process.env.RESEND_API_KEY);
@@ -28,11 +34,15 @@ export class MailProvider {
 
     public async sendMail(input: SendMailInput): Promise<void> {
         const payload = { from: input.from, to: [input.to], subject: input.subject, html: input.html };
-        const { error } = input.idempotencyKey ? await this.resend.emails.send(payload, { idempotencyKey: input.idempotencyKey }) : await this.resend.emails.send(payload);
 
-        if (error) {
-            this.logger.error('Resend send failed:', error);
-            throw toSendError(error);
-        }
+        // The error is thrown inside the guarded call so the breaker counts a failed send.
+        await this.breaker.fire(async () => {
+            const { error } = input.idempotencyKey ? await this.resend.emails.send(payload, { idempotencyKey: input.idempotencyKey }) : await this.resend.emails.send(payload);
+
+            if (error) {
+                this.logger.error('Resend send failed:', error);
+                throw toSendError(error);
+            }
+        });
     }
 }

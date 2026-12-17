@@ -1,3 +1,4 @@
+import { SubjectService } from '@/domains/catalog/subject/services/subject.service';
 import { PaginationDto } from '@/shared/dto/pagination.dto';
 import { getPagination } from '@/shared/utils/pagination.util';
 import { Injectable } from '@nestjs/common';
@@ -6,7 +7,7 @@ import { TextTargetDto } from '../dto';
 import { CreateTextTargetStandaloneInput } from '../dto/create-text-target-standalone.input';
 import { TextTargetQueryParamsInput } from '../dto/text-target-query-params.input';
 import { UpdateTextTargetInput } from '../dto/update-text-target.input';
-import { TextTargetNotFoundException, VocabNotFoundException } from '../exceptions';
+import { TextTargetNotFoundException, VocabBadRequestException, VocabNotFoundException } from '../exceptions';
 import { VocabRepository } from '../repositories/vocab.repository';
 
 type TextTargetWithIncludes = TextTarget & {
@@ -17,7 +18,10 @@ type TextTargetWithIncludes = TextTarget & {
 
 @Injectable()
 export class VocabTextTargetService {
-    public constructor(private readonly vocabRepository: VocabRepository) {}
+    public constructor(
+        private readonly vocabRepository: VocabRepository,
+        private readonly subjectService: SubjectService,
+    ) {}
 
     public async findAll(vocabId: string, userId: string, query: TextTargetQueryParamsInput): Promise<PaginationDto<TextTargetDto>> {
         await this.assertVocab(vocabId, userId);
@@ -56,6 +60,7 @@ export class VocabTextTargetService {
 
     public async create(vocabId: string, userId: string, input: CreateTextTargetStandaloneInput): Promise<TextTargetDto> {
         await this.assertVocab(vocabId, userId);
+        await this.assertSubjectsOwned(input.subjectIds, userId);
         const textTarget = await this.vocabRepository.createTextTarget(vocabId, {
             wordTypeId: input.wordTypeId,
             textTarget: input.textTarget,
@@ -76,6 +81,7 @@ export class VocabTextTargetService {
             throw new TextTargetNotFoundException(id);
         }
 
+        await this.assertSubjectsOwned(input.subjectIds, userId);
         const textTarget = await this.vocabRepository.updateTextTarget(vocabId, id, {
             wordTypeId: input.wordTypeId,
             textTarget: input.textTarget,
@@ -97,6 +103,8 @@ export class VocabTextTargetService {
         }
 
         await this.vocabRepository.deleteTextTargetById(id);
+        // Same invalidation create/update already do in the repository: the vocab detail and list caches still hold the deleted row otherwise.
+        await Promise.all([this.vocabRepository.clearCacheById(vocabId), this.vocabRepository.clearListCaches()]);
     }
 
     private normalizeIncludes(
@@ -113,6 +121,19 @@ export class VocabTextTargetService {
 
         if (!vocab) {
             throw new VocabNotFoundException(vocabId);
+        }
+    }
+
+    /** A text target links only subjects of its owner. A repeated id counts once; any id that is not the owner's is refused. */
+    private async assertSubjectsOwned(subjectIds: string[] | undefined, userId: string): Promise<void> {
+        if (!subjectIds?.length) {
+            return;
+        }
+
+        const uniqueIds = [...new Set(subjectIds)];
+        const ownedSubjects = await this.subjectService.findByIds(uniqueIds, userId);
+        if (ownedSubjects.length !== uniqueIds.length) {
+            throw new VocabBadRequestException('One or more subjects do not belong to you');
         }
     }
 }

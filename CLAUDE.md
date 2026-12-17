@@ -8,7 +8,7 @@ NestJS 10 REST API (Postgres/Prisma, Redis, Bull) for vocabulary learning, AI tr
 - **Decisions**: `docs/adr/`. Read the ADRs for the area you edit.
 - **System diagram**: `docs/architecture.md`.
 - **Feature flow traces** (vocab CRUD, trainer, AI chat, reminders, SSE/WebSocket, catalog, media): `docs/agents/feature-workflows.md`. Read before changing one of those flows.
-- **Auth0 cutover / identity linking**: `docs/runbooks/`, `src/auth/MIGRATION.md`.
+- **Identity linking**: `docs/adr/0003-identity-table-keyed-by-issuer-subject.md`, `docs/adr/0004-user-initiated-account-link.md`.
 - Feature docs: `docs/features/` (fsrs, quick-add-vocab, semantic-search), `docs/reminder/`, `docs/sentry.md`.
 - Issue tracker, triage labels, domain-doc conventions: `docs/agents/issue-tracker.md`, `triage-labels.md`, `domain.md`.
 
@@ -57,7 +57,7 @@ Add to `.env.example` with a comment, add a Joi rule in `src/config/validation.s
 5. `setJsonCacheSafely()` deletes then re-sets a key on a Redis wrong-type error, by design.
 6. `tsconfig.json` excludes `**/*.spec.ts`; ts-jest compiles specs, so new tests need no tsconfig change.
 7. Tests sit beside source: `*.spec.ts` (unit), `*.integration.spec.ts` (Supertest + `Test.createTestingModule`).
-8. `prisma/` seed and `scripts/` Auth0 tooling compile through `tsconfig.seed.json` as part of `pnpm build`.
+8. `prisma/seed.ts` runs through `ts-node` (`prisma.seed` in `package.json`).
 9. Deploy (`.github/workflows/deploy.yml`): a push to `main` bumps the semver from the commit prefix (`feat` minor, `fix`/other patch, `BREAKING CHANGE:` / `feat!` / `fix!` major), builds the Docker image and pushes it.
 
 ## Cloud runs

@@ -31,7 +31,6 @@ export const validationSchema = Joi.object({
     SENTRY_DEBUG: Joi.string().valid('true', 'false').allow(''),
 
     FRONTEND_URL: Joi.string().uri().required(),
-
     CLOUDINARY_URL: Joi.string().required(),
 
     OPENROUTER_API_KEY: Joi.string().allow(''),
@@ -65,13 +64,10 @@ export const validationSchema = Joi.object({
     JWT_SECRET: Joi.string().required(),
     JWT_ISSUER: Joi.string().required(),
 
-    // Not .required(): until the Auth0 cutover only Supabase tokens are accepted.
-    // When an issuer is set the audience must be too, otherwise any Auth0 tenant token would pass.
-    // The MCP endpoint verifies Auth0 tokens only, so turning it on requires the issuer.
-    AUTH0_ISSUER: Joi.string()
-        .uri({ scheme: 'https' })
-        .allow('')
-        .when('MCP_ENABLED', { is: 'true', then: Joi.string().uri({ scheme: 'https' }).required() }),
+    // Auth0 is the only sign-in provider, so the issuer and audience are required: without them every token is rejected.
+    // The audience must match the issuer's API, otherwise any Auth0 tenant token would pass.
+    // The MCP endpoint verifies Auth0 tokens only, so turning it on also needs the issuer.
+    AUTH0_ISSUER: Joi.string().uri({ scheme: 'https' }).required(),
     AUTH0_CLIENT_ID: Joi.string().allow(''),
     AUTH0_PASSWORD_CONNECTION: Joi.string().allow(''),
     AUTH0_CLAIM_NAMESPACE: Joi.string().allow(''),
@@ -79,9 +75,7 @@ export const validationSchema = Joi.object({
     AUTH0_M2M_CLIENT_SECRET: Joi.string()
         .allow('')
         .when('AUTH0_M2M_CLIENT_ID', { is: Joi.string().min(1).required(), then: Joi.string().min(1).required() }),
-    AUTH0_AUDIENCE: Joi.string()
-        .allow('')
-        .when('AUTH0_ISSUER', { is: Joi.string().min(1).required(), then: Joi.string().min(1).required() }),
+    AUTH0_AUDIENCE: Joi.string().min(1).required(),
 
     // Public MCP endpoint (off by default). The resource URL is the Auth0 API audience, so it is required once the endpoint is on.
     MCP_ENABLED: Joi.string().valid('true', 'false', ''),
@@ -96,10 +90,6 @@ export const validationSchema = Joi.object({
                 .required(),
         }),
     MCP_ALLOWED_ORIGINS: Joi.string().allow(''),
-
-    SUPABASE_URL: Joi.string().uri().required(),
-    SUPABASE_KEY: Joi.string().required(),
-    SUPABASE_SERVICE_ROLE_KEY: Joi.string().required(),
 
     RESEND_API_KEY: Joi.string().required(),
 

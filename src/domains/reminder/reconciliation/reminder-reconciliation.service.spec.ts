@@ -1,6 +1,7 @@
 import { captureSentryException } from '@/shared/utils/sentry.util';
 import { ReminderScheduleStatus } from '@prisma/client';
 import { REMINDER_CONFIG } from '../config/reminder.config';
+import { VOCAB_TRAINER_ENTITY } from '../strategies/vocab-trainer-acted-check.strategy';
 import { EEmailTemplate } from '../utils';
 import { ReminderReconciliationService } from './reminder-reconciliation.service';
 
@@ -44,12 +45,14 @@ function createReconciliation(
         findStalledClassicSending: jest.fn().mockResolvedValue(options.stalledClassic ?? []),
         collapseOverdueEscalations: jest.fn().mockResolvedValue(0),
         findInitialSentRemindersBefore: jest.fn().mockResolvedValue([]),
+        inTransaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({})),
+        createEscalationsForInitial: jest.fn().mockResolvedValue(undefined),
     };
     const vocabTrainerRepository = { findLastExamSubmittedAt: jest.fn() };
     const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
     const service = new ReminderReconciliationService(producer as never, repository as never, vocabTrainerRepository as never, logger as never);
 
-    return { service, producer, repository };
+    return { service, producer, repository, vocabTrainerRepository };
 }
 
 // The repo's .env sets REMINDER_RECONCILIATION_ENABLED=false, and jest loads .env, so tick() would do nothing. Enable it for these tests.
@@ -66,6 +69,88 @@ afterEach(() => {
     } else {
         process.env.REMINDER_RECONCILIATION_ENABLED = savedReconciliationFlag;
     }
+});
+
+type SentInitial = { id: string; sentAt: Date; entityType: string; entityId: string };
+type SentCursor = { sentAt: Date; id: string };
+
+// Serves pages like the real query: rows after the cursor, oldest first, at most `take`.
+function pageSentInitials(rows: SentInitial[], take: number, after?: SentCursor): SentInitial[] {
+    const isAfter = (row: SentInitial): boolean =>
+        !after || row.sentAt.getTime() > after.sentAt.getTime() || (row.sentAt.getTime() === after.sentAt.getTime() && row.id > after.id);
+    return rows
+        .filter(isAfter)
+        .sort((a, b) => a.sentAt.getTime() - b.sentAt.getTime() || (a.id < b.id ? -1 : 1))
+        .slice(0, take);
+}
+
+function sentInitial(index: number, entityId: string): SentInitial {
+    return {
+        id: `init-${String(index).padStart(3, '0')}`,
+        sentAt: new Date(Date.UTC(2026, 0, 1, 0, 0, index)),
+        entityType: VOCAB_TRAINER_ENTITY,
+        entityId,
+    };
+}
+
+describe('ReminderReconciliationService: missing escalations', () => {
+    // The trainer acted on June 1, after every row was sent in January, so those rows are answered.
+    const ACTED_AT = new Date('2026-06-01T00:00:00.000Z');
+
+    function setupMissingEscalations(rows: SentInitial[], answeredEntityIds: Set<string>) {
+        const { service, repository, vocabTrainerRepository } = createReconciliation();
+        repository.findInitialSentRemindersBefore.mockImplementation(async (_threshold: Date, take: number, after?: SentCursor) => {
+            const page = await Promise.resolve(pageSentInitials(rows, take, after));
+            return page;
+        });
+        vocabTrainerRepository.findLastExamSubmittedAt.mockImplementation(async (entityId: string) => {
+            const lastExamSubmittedAt = answeredEntityIds.has(entityId) ? ACTED_AT : null;
+            const result = await Promise.resolve({ lastExamSubmittedAt });
+            return result;
+        });
+        return { service, repository };
+    }
+
+    it('reaches rows behind a full page cap of answered rows on the next tick', async () => {
+        // Arrange: 200 answered rows fill one tick's page cap, then 5 rows still need escalations.
+        const rows = Array.from({ length: 205 }, (_, i) => sentInitial(i, `vt-${i}`));
+        const answered = new Set(rows.slice(0, 200).map((row) => row.entityId));
+        const { service, repository } = setupMissingEscalations(rows, answered);
+
+        // Act
+        await service.tick();
+        await service.tick();
+
+        // Assert
+        expect(repository.createEscalationsForInitial).toHaveBeenCalledTimes(5);
+    });
+
+    it('creates no escalation for a row whose trainer answered, and does for one that did not', async () => {
+        // Arrange
+        const rows = [sentInitial(0, 'vt-answered'), sentInitial(1, 'vt-open')];
+        const { service, repository } = setupMissingEscalations(rows, new Set(['vt-answered']));
+
+        // Act
+        await service.tick();
+
+        // Assert
+        expect(repository.createEscalationsForInitial).toHaveBeenCalledTimes(1);
+        expect(repository.createEscalationsForInitial.mock.calls[0]?.[1]).toMatchObject({ id: 'init-001' });
+    });
+
+    it('starts the next scan from the oldest row after a scan that reached the end', async () => {
+        // Arrange
+        const rows = [sentInitial(0, 'vt-0'), sentInitial(1, 'vt-1')];
+        const { service, repository } = setupMissingEscalations(rows, new Set());
+
+        // Act
+        await service.tick();
+        await service.tick();
+
+        // Assert: the first page of the second tick has no cursor
+        const calls = repository.findInitialSentRemindersBefore.mock.calls;
+        expect(calls[calls.length - 1]?.[2]).toBeUndefined();
+    });
 });
 
 describe('ReminderReconciliationService: QUEUED rows without a live job', () => {

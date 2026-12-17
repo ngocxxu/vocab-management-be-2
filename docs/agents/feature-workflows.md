@@ -1,6 +1,6 @@
 # Feature workflows
 
-Traces of how requests flow through controller → service → repository → queue → socket. Written against an earlier code state: confirm class names with grep before relying on one. Auth flows are omitted (Auth0 cutover rewrote them); see `docs/runbooks/auth0-cutover.md`.
+Traces of how requests flow through controller → service → repository → queue → socket. Written against an earlier code state: confirm class names with grep before relying on one. Auth flows are omitted (Auth0 rewrote them); see the ADRs in `docs/adr/`.
 
 ### Vocab CRUD
 

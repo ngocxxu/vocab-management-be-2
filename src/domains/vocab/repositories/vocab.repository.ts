@@ -144,31 +144,27 @@ export class VocabRepository extends BaseRepository {
     }
 
     public async findRandom(count: number, userId?: string, languageFolderId?: string, sourceLanguageCode?: string, targetLanguageCode?: string): Promise<Vocab[]> {
-        const where: Prisma.VocabWhereInput = {};
+        const filters: Prisma.Sql[] = [];
         if (userId) {
-            where.userId = userId;
+            filters.push(Prisma.sql`user_id = ${userId}`);
         }
         if (languageFolderId) {
-            where.languageFolderId = languageFolderId;
+            filters.push(Prisma.sql`language_folder_id = ${languageFolderId}`);
         }
         if (sourceLanguageCode) {
-            where.sourceLanguageCode = sourceLanguageCode;
+            filters.push(Prisma.sql`source_language_code = ${sourceLanguageCode}`);
         }
         if (targetLanguageCode) {
-            where.targetLanguageCode = targetLanguageCode;
+            filters.push(Prisma.sql`target_language_code = ${targetLanguageCode}`);
         }
+        const whereSql = filters.length > 0 ? Prisma.sql`WHERE ${Prisma.join(filters, ' AND ')}` : Prisma.empty;
 
-        const allIds = await this.prisma.vocab.findMany({
-            where,
-            select: { id: true },
-        });
-
-        if (allIds.length === 0) {
+        // The database picks the random rows, so only `count` ids leave it, not every id the user owns.
+        const picked = await this.prisma.$queryRaw<Array<{ id: string }>>`SELECT id FROM vocab ${whereSql} ORDER BY random() LIMIT ${count}`;
+        if (picked.length === 0) {
             return [];
         }
-
-        const shuffled = allIds.sort(() => 0.5 - Math.random());
-        const selectedIds = shuffled.slice(0, Math.min(count, allIds.length)).map((x) => x.id);
+        const selectedIds = picked.map((row) => row.id);
 
         const vocabs = await this.prisma.vocab.findMany({
             where: { id: { in: selectedIds } },

@@ -18,7 +18,7 @@ export class WsAuthService {
         if (!token) {
             throw new UnauthorizedException('Missing auth token');
         }
-        const authUser = await this.authTokenService.resolveAuthUser(token, 'combined');
+        const authUser = await this.authTokenService.resolveAuthUser(token);
 
         const localUser = await this.authIdentityService.resolveLocalUser(authUser);
         if (!localUser) {

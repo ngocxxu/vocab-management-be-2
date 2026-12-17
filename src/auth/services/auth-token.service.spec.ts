@@ -1,5 +1,4 @@
-import { SupabaseAuthProvider } from '@/domains/media/supabase';
-import { Logger, UnauthorizedException } from '@nestjs/common';
+import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createLocalJWKSet, exportJWK, generateKeyPair, JWK, JWTPayload, KeyLike, SignJWT } from 'jose';
 import { AuthTokenService } from './auth-token.service';
@@ -23,7 +22,7 @@ describe('AuthTokenService', () => {
         otherPrivateKey = (await generateKeyPair('RS256')).privateKey;
     });
 
-    const createService = (options: { supabaseUser?: unknown; auth0?: { issuer?: string; audience?: string; clientId?: string } } = {}) => {
+    const createService = (options: { auth0?: { issuer?: string; audience?: string; clientId?: string } } = {}) => {
         const auth0 = options.auth0 ?? { issuer: ISSUER, audience: AUDIENCE, clientId: CLIENT_ID };
         const values: Record<string, string | undefined> = {
             'auth0.issuer': auth0.issuer,
@@ -32,10 +31,8 @@ describe('AuthTokenService', () => {
             'auth0.clientId': auth0.clientId,
         };
         const config = { get: (key: string) => values[key] } as unknown as ConfigService;
-        const getUser = jest.fn().mockResolvedValue({ data: { user: options.supabaseUser }, error: options.supabaseUser ? null : { message: 'bad' } });
-        const supabaseAuth = { getAnonClient: () => ({ auth: { getUser } }) } as unknown as SupabaseAuthProvider;
         const jwksProvider = { getKeyResolver: () => jwks } as unknown as Auth0JwksProvider;
-        return { service: new AuthTokenService(config, supabaseAuth, jwksProvider), getUser };
+        return { service: new AuthTokenService(config, jwksProvider) };
     };
 
     const sign = async (claims: JWTPayload = {}, overrides: { iss?: string; aud?: string; exp?: string | number; sub?: string | null; key?: KeyLike; alg?: string } = {}) => {
@@ -56,7 +53,7 @@ describe('AuthTokenService', () => {
             const { service } = createService();
             const token = await sign({ azp: 'client-1' });
 
-            const authUser = await service.resolveAuthUser(token, 'auth0');
+            const authUser = await service.resolveAuthUser(token);
 
             expect(authUser).toMatchObject({ provider: 'auth0', issuer: ISSUER, subject: 'google-oauth2|123', clientId: 'client-1', roles: [] });
         });
@@ -72,7 +69,7 @@ describe('AuthTokenService', () => {
                 'https://vocab.app/picture': 'https://img/a.png',
             });
 
-            const authUser = await service.resolveAuthUser(token, 'auth0');
+            const authUser = await service.resolveAuthUser(token);
 
             expect(authUser).toMatchObject({ email: 'owner@example.com', emailVerified: true, profile: { firstName: 'Ada', lastName: 'Lovelace', avatar: 'https://img/a.png' } });
         });
@@ -81,7 +78,7 @@ describe('AuthTokenService', () => {
             const { service } = createService();
             const token = await sign({ 'https://vocab.app/email': 'owner@example.com', 'https://vocab.app/email_verified': 'true' });
 
-            const authUser = await service.resolveAuthUser(token, 'auth0');
+            const authUser = await service.resolveAuthUser(token);
 
             expect(authUser.emailVerified).toBe(false);
         });
@@ -90,7 +87,7 @@ describe('AuthTokenService', () => {
             const { service } = createService();
             const token = await sign({ roles: ['ADMIN'], 'https://vocab/roles': ['ADMIN'] });
 
-            const authUser = await service.resolveAuthUser(token, 'auth0');
+            const authUser = await service.resolveAuthUser(token);
 
             expect(authUser.roles).toEqual([]);
         });
@@ -104,14 +101,14 @@ describe('AuthTokenService', () => {
             const { service } = createService();
             const token = await sign({}, overrides);
 
-            await expect(service.resolveAuthUser(token, 'auth0')).rejects.toBeInstanceOf(UnauthorizedException);
+            await expect(service.resolveAuthUser(token)).rejects.toBeInstanceOf(UnauthorizedException);
         });
 
         it('rejects a token signed by an unknown key', async () => {
             const { service } = createService();
             const token = await sign({}, { key: otherPrivateKey });
 
-            await expect(service.resolveAuthUser(token, 'auth0')).rejects.toBeInstanceOf(UnauthorizedException);
+            await expect(service.resolveAuthUser(token)).rejects.toBeInstanceOf(UnauthorizedException);
         });
 
         it('rejects an HS256 token even when signed with a shared secret', async () => {
@@ -124,7 +121,7 @@ describe('AuthTokenService', () => {
                 .setExpirationTime('5m')
                 .sign(new TextEncoder().encode('secret'));
 
-            await expect(service.resolveAuthUser(token, 'auth0')).rejects.toBeInstanceOf(UnauthorizedException);
+            await expect(service.resolveAuthUser(token)).rejects.toBeInstanceOf(UnauthorizedException);
         });
 
         it('rejects an unsigned token', async () => {
@@ -132,7 +129,7 @@ describe('AuthTokenService', () => {
             const header = Buffer.from(JSON.stringify({ alg: 'none' })).toString('base64url');
             const payload = Buffer.from(JSON.stringify({ iss: ISSUER, aud: AUDIENCE, sub: 'x', exp: 9999999999 })).toString('base64url');
 
-            await expect(service.resolveAuthUser(`${header}.${payload}.`, 'auth0')).rejects.toBeInstanceOf(UnauthorizedException);
+            await expect(service.resolveAuthUser(`${header}.${payload}.`)).rejects.toBeInstanceOf(UnauthorizedException);
         });
 
         it('picks up a rotated signing key without a restart', async () => {
@@ -142,7 +139,7 @@ describe('AuthTokenService', () => {
             let current = createLocalJWKSet({ keys: [{ ...publicJwk, kid: 'old-key', alg: 'RS256', use: 'sig' }] });
             const config = { get: (key: string) => ({ 'auth0.issuer': ISSUER, 'auth0.audience': AUDIENCE })[key] } as unknown as ConfigService;
             const jwksProvider = { getKeyResolver: () => current } as unknown as Auth0JwksProvider;
-            const service = new AuthTokenService(config, {} as SupabaseAuthProvider, jwksProvider);
+            const service = new AuthTokenService(config, jwksProvider);
             const token = await new SignJWT({})
                 .setProtectedHeader({ alg: 'RS256', kid: 'rotated-key' })
                 .setIssuer(ISSUER)
@@ -151,69 +148,17 @@ describe('AuthTokenService', () => {
                 .setExpirationTime('5m')
                 .sign(rotated.privateKey);
 
-            await expect(service.resolveAuthUser(token, 'auth0')).rejects.toBeInstanceOf(UnauthorizedException);
+            await expect(service.resolveAuthUser(token)).rejects.toBeInstanceOf(UnauthorizedException);
             current = createLocalJWKSet({ keys: [rotatedJwk] });
 
-            await expect(service.resolveAuthUser(token, 'auth0')).resolves.toMatchObject({ subject: 'rot|1' });
+            await expect(service.resolveAuthUser(token)).resolves.toMatchObject({ subject: 'rot|1' });
         });
 
         it('rejects every token when Auth0 is not configured', async () => {
             const { service } = createService({ auth0: {} });
             const token = await sign();
 
-            await expect(service.resolveAuthUser(token, 'auth0')).rejects.toBeInstanceOf(UnauthorizedException);
-        });
-    });
-
-    describe('combined strategy', () => {
-        it('routes a token from the configured Auth0 issuer to Auth0 and never to Supabase', async () => {
-            const { service, getUser } = createService({ supabaseUser: { id: 'sb-1', email: 'x@y.z' } });
-            const token = await sign();
-
-            const authUser = await service.resolveAuthUser(token, 'combined');
-
-            expect(authUser.provider).toBe('auth0');
-            expect(getUser).not.toHaveBeenCalled();
-        });
-
-        it('does not fall back to Supabase when an Auth0-issued token is invalid', async () => {
-            const { service, getUser } = createService({ supabaseUser: { id: 'sb-1', email: 'x@y.z' } });
-            const token = await sign({}, { aud: 'https://other.api' });
-
-            await expect(service.resolveAuthUser(token, 'combined')).rejects.toBeInstanceOf(UnauthorizedException);
-            expect(getUser).not.toHaveBeenCalled();
-        });
-
-        it('keeps accepting Supabase tokens during the migration window', async () => {
-            const { service } = createService({ supabaseUser: { id: 'sb-1', email: 'x@y.z' } });
-            const token = await sign({}, { iss: 'https://project.supabase.co/auth/v1' });
-
-            const authUser = await service.resolveAuthUser(token, 'combined');
-
-            expect(authUser).toMatchObject({ provider: 'supabase', id: 'sb-1' });
-        });
-    });
-
-    describe('supabase tokens', () => {
-        it('logs a greppable line for every accepted Supabase token', async () => {
-            const { service } = createService({ supabaseUser: { id: 'supabase-user-1', email: 'user@example.com' } });
-            const log = jest.spyOn(Logger.prototype, 'log').mockImplementation();
-
-            await service.resolveAuthUser('supabase-token', 'supabase');
-
-            expect(log).toHaveBeenCalledWith('supabase_token_accepted user=supabase-user-1');
-            log.mockRestore();
-        });
-
-        it('ignores role claims in Supabase user metadata', async () => {
-            const { service } = createService({
-                supabaseUser: { id: 'supabase-user-1', email: 'user@example.com', user_metadata: { roles: ['ADMIN'] }, app_metadata: { roles: ['ADMIN'] } },
-            });
-
-            const authUser = await service.resolveAuthUser('supabase-token', 'supabase');
-
-            expect(authUser.provider).toBe('supabase');
-            expect(authUser.roles).toEqual([]);
+            await expect(service.resolveAuthUser(token)).rejects.toBeInstanceOf(UnauthorizedException);
         });
     });
 
@@ -294,7 +239,7 @@ describe('AuthTokenService', () => {
             const { service } = createService();
             const token = await sign({}, { aud: MCP_AUDIENCE });
 
-            await expect(service.resolveAuthUser(token, 'auth0')).rejects.toThrow(UnauthorizedException);
+            await expect(service.resolveAuthUser(token)).rejects.toThrow(UnauthorizedException);
         });
 
         it('leaves scopes undefined when the token has no scope claim', async () => {

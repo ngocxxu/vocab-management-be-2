@@ -4,7 +4,6 @@ import type { Auth0IdToken, AuthUser } from '@/auth';
 import { GlobalAuthGuard } from '@/auth/guards/global-auth.guard';
 import { AuthIdentityService } from '@/auth/services/auth-identity.service';
 import { AuthTokenService } from '@/auth/services/auth-token.service';
-import { SupabaseAuthProvider } from '@/domains/media/supabase';
 import { LoggerService } from '@/shared/services/logger.service';
 import { RedisService } from '@/shared/services/redis.service';
 import { Controller, Get, Req } from '@nestjs/common';
@@ -58,7 +57,6 @@ function createFakes() {
             await settle();
             return users.find((user) => user.email.toLowerCase() === email.toLowerCase()) ?? null;
         },
-        findBySupabaseUserId: async () => Promise.resolve(null),
         create: async (data: Prisma.UserCreateInput) => {
             await settle();
             if (users.some((existing) => existing.email === data.email)) {
@@ -169,7 +167,6 @@ describe('POST /auth/sync (HTTP)', () => {
                 { provide: UserRepository, useValue: fakes.userRepository },
                 { provide: UserIdentityRepository, useValue: fakes.identityRepository },
                 { provide: LinkNonceRepository, useValue: fakes.nonceRepository },
-                { provide: SupabaseAuthProvider, useValue: {} },
                 { provide: LoggerService, useValue: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } },
             ],
         }).compile();

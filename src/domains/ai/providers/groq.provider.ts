@@ -30,7 +30,7 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
         const modelName = hasAudio ? await this.getAudioModelName(userId) : await this.getModelName(userId);
 
         try {
-            const response = await axios.post(
+            const response = await this.postGuarded(
                 this.chatUrl,
                 {
                     model: modelName,
@@ -85,7 +85,7 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
 
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             const headers = formData.getHeaders();
-            const response = await axios.post<{ text?: string }>(this.transcriptionsUrl, formData, {
+            const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, {
                 headers: {
                     Authorization: `Bearer ${this.apiKey}`,
                     ...(headers as Record<string, string>),

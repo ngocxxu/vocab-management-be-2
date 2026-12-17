@@ -4,7 +4,7 @@ const withTrailingSlash = (value: string): string => (value.endsWith('/') ? valu
 
 /**
  * Auth0 sets `iss` with a trailing slash, so the configured issuer is normalised to match it exactly.
- * Both values are optional: when unset, Auth0 tokens are rejected and only Supabase tokens are accepted.
+ * Auth0 is the only sign-in provider. The issuer and audience are required by validation.schema.ts.
  */
 export default registerAs('auth0', () => ({
     issuer: process.env.AUTH0_ISSUER ? withTrailingSlash(process.env.AUTH0_ISSUER) : undefined,

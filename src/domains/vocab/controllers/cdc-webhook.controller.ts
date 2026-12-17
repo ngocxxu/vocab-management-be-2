@@ -1,4 +1,5 @@
 import { Public } from '@/shared/decorators';
+import { constantTimeEquals } from '@/shared/utils/timing-safe-equal.util';
 import { Controller, ForbiddenException, Headers, HttpCode, HttpStatus, Post } from '@nestjs/common';
 import { ApiExcludeController } from '@nestjs/swagger';
 import { VocabEmbeddingWorkerService } from '../services/vocab-embedding-worker.service';
@@ -36,10 +37,11 @@ export class CdcWebhookController {
      * Shared-secret check. Sequin sends it as an encrypted header configured on
      * the sink. Without a configured secret the endpoint refuses everything
      * rather than defaulting open — it can trigger work on the user's behalf.
+     * The compare is constant-time so the token cannot be guessed byte by byte.
      */
     private assertAuthorized(authorization: string | undefined): void {
         const expected = process.env.CDC_WEBHOOK_TOKEN;
-        if (!expected || authorization !== `Bearer ${expected}`) {
+        if (!expected || authorization === undefined || !constantTimeEquals(authorization, `Bearer ${expected}`)) {
             throw new ForbiddenException();
         }
     }

@@ -102,6 +102,16 @@ export class AccountLinkService {
         return { methods: labelsWhere(false), pending: labelsWhere(true) };
     }
 
+    /**
+     * True when a password login is linked to the User. Reads only the database: no Auth0 call, so GET /auth/verify
+     * stays fast and is not rate-limited. A password login that was never set also counts here; listSignInMethods
+     * reports it as pending.
+     */
+    public async hasPasswordLogin(userId: string): Promise<boolean> {
+        const identities = await this.userIdentityRepository.findByUserId(userId);
+        return identities.some(({ subject }) => signInMethodFromSubject(subject) === 'password');
+    }
+
     /** Verifies the second login's ID token. One that does not verify is logged (issuer unknown) and rethrown unchanged. */
     private async verifyProof(currentUser: User, idToken: string): Promise<Auth0IdToken> {
         try {

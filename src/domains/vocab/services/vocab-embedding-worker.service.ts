@@ -1,6 +1,6 @@
 import { EMBEDDING_SPEC_ID } from '@/domains/ai/constants';
 import { isAiRateLimitError } from '@/domains/ai/utils/ai-rate-limit.util';
-import { LoggerService } from '@/shared';
+import { captureSentryException, LoggerService } from '@/shared';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
 import { Interval } from '@nestjs/schedule';
 import { createHash } from 'node:crypto';
@@ -48,6 +48,7 @@ export class VocabEmbeddingWorkerService implements OnModuleDestroy {
         }
         void this.run().catch((error: unknown) => {
             this.logger.error(`Vocab embedding worker failed: ${toMessage(error)}`);
+            captureSentryException(error, { tags: { 'job.name': 'vocab-embedding-worker' } });
         });
     }
 

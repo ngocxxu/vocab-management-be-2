@@ -41,25 +41,9 @@ describe('WsAuthService', () => {
         await expect(service.authenticateSocket(client)).rejects.toBeInstanceOf(IdentityUnauthorizedException);
     });
 
-    it('rejects a Supabase user without a database record', async () => {
-        const service = createService({ id: 'sb1', email: null, roles: [], provider: 'supabase' }, jest.fn().mockResolvedValue(null));
-
-        await expect(service.authenticateSocket(client)).rejects.toBeInstanceOf(UnauthorizedException);
-    });
-
     it('rejects when the identity service rejects a deactivated user', async () => {
         const service = createService(auth0User, jest.fn().mockRejectedValue(new UnauthorizedException('This account has been deleted')));
 
         await expect(service.authenticateSocket(client)).rejects.toBeInstanceOf(UnauthorizedException);
-    });
-
-    it('resolves the database role for Supabase users', async () => {
-        const supabaseUser: AuthUser = { id: 'sb1', email: null, roles: [], provider: 'supabase' };
-        const service = createService(supabaseUser, jest.fn().mockResolvedValue({ id: 'u2', role: UserRole.ADMIN, isActive: true } as User));
-
-        const authUser = await service.authenticateSocket(client);
-
-        expect(authUser.id).toBe('u2');
-        expect(authUser.roles).toEqual([UserRole.ADMIN]);
     });
 });

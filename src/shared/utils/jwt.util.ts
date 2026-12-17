@@ -21,7 +21,7 @@ export interface JWTPayload {
 
 /**
  * Decode a JWT token without verification
- * This is useful for tokens from external providers like Supabase
+ * This is useful for tokens from external providers such as Auth0
  *
  * @param token - The JWT token to decode
  * @returns The decoded payload or null if invalid

@@ -41,7 +41,8 @@ export class UserPipe extends JoiValidationPipe {
                     'any.required': 'Role is required',
                 }),
 
-            isActive: Joi.boolean().optional().default(true).messages({
+            // No default: a PUT without isActive must not reactivate a deactivated user. Create sets isActive itself.
+            isActive: Joi.boolean().optional().messages({
                 'boolean.base': 'isActive must be a boolean value',
             }),
 
@@ -49,10 +50,6 @@ export class UserPipe extends JoiValidationPipe {
                 'string.empty': 'User ID cannot be empty',
                 'string.max': 'User ID cannot exceed 255 characters',
                 'any.required': 'User ID is required',
-            }),
-
-            password: Joi.string().min(6).optional().allow(null, '').messages({
-                'string.min': 'Password must be at least 6 characters long',
             }),
         });
     }

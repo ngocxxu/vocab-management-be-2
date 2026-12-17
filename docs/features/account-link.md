@@ -4,7 +4,7 @@ A signed-in User connects a second sign-in method from Settings. Both methods th
 
 - Decision and proof rules: [ADR 0004](../adr/0004-user-initiated-account-link.md)
 - Terms (Identity, Account link, Sign-in method): [GLOSSARY.md](../../GLOSSARY.md)
-- Admin fallback for password users: [auth0-password-user-linking runbook](../runbooks/auth0-password-user-linking.md)
+- Admin fallback for password users: removed with the runbook. An admin creates the password login with `POST /admin/users`.
 - Tracking: parent #39; BE #43 and #45; FE #44; pre-registration rule #41
 
 **Status:** the BE (#43 nonce and link, #45 add password) and the FE (#44) are implemented. The pre-registration rule (#41) is not. See [Gaps](#gaps-before-implementation).

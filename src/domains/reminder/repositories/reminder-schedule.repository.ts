@@ -338,7 +338,11 @@ export class ReminderScheduleRepository extends BaseRepository {
         });
     }
 
-    public async findInitialSentRemindersBefore(threshold: Date, take: number): Promise<ReminderSchedule[]> {
+    /**
+     * Sent initial reminders that have no escalation child, oldest first. Pass the last row of a page as `after` to read the next page.
+     * Rows that will never get escalations (e.g. the trainer already acted) still match; the caller pages past them.
+     */
+    public async findInitialSentRemindersBefore(threshold: Date, take: number, after?: { sentAt: Date; id: string }): Promise<ReminderSchedule[]> {
         return this.prisma.reminderSchedule.findMany({
             where: {
                 reminderType: ReminderScheduleKind.INITIAL,
@@ -346,18 +350,11 @@ export class ReminderScheduleRepository extends BaseRepository {
                 sentAt: { lt: threshold },
                 // Only these templates get escalations; the others would be picked again on every run and crowd out the real candidates.
                 template: { in: [...ESCALATION_CONFIG.enabledTemplates] },
+                escalations: { none: {} },
+                ...(after && { OR: [{ sentAt: { gt: after.sentAt } }, { sentAt: after.sentAt, id: { gt: after.id } }] }),
             },
-            orderBy: { sentAt: 'asc' },
+            orderBy: [{ sentAt: 'asc' }, { id: 'asc' }],
             take,
-        });
-    }
-
-    public async countEscalationsForInitial(initialReminderId: string): Promise<number> {
-        return this.prisma.reminderSchedule.count({
-            where: {
-                initialReminderId,
-                reminderType: ReminderScheduleKind.ESCALATION,
-            },
         });
     }
 

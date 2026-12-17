@@ -31,8 +31,13 @@ export class ApiKeyGuard implements CanActivate {
         const apiKey = await this.apiKeyService.authenticate(rawKey, ApiKeyScope.QUICK_ADD_VOCAB);
         const user = await this.prismaService.user.findUnique({ where: { id: apiKey.userId } });
 
+        // A missing or deactivated owner gets the same generic error, so a leaked key reveals nothing about the account.
+        if (!user?.isActive) {
+            throw new ApiKeyUnauthorizedException('Invalid API key');
+        }
+
         request.apiKey = apiKey;
-        request.currentUser = user ?? undefined;
+        request.currentUser = user;
 
         return true;
     }

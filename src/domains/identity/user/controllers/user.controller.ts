@@ -72,17 +72,4 @@ export class UserController {
 
         return deletedUser;
     }
-
-    @Delete(':id')
-    @UseGuards(RolesGuard)
-    @Roles([UserRole.ADMIN])
-    @ApiOperation({ summary: 'Delete user' })
-    @ApiResponse({ status: HttpStatus.OK, type: UserDto })
-    @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'User not found' })
-    public async delete(@Param('id') id: string): Promise<UserDto> {
-        const user = await this.userService.delete(id);
-        this.logger.info(`Deleted user with ID ${id}`);
-
-        return user;
-    }
 }

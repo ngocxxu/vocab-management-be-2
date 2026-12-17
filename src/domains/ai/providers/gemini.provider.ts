@@ -1,16 +1,23 @@
 import { ConfigService } from '@/domains/platform/config/services';
+import { externalBreakerOptions } from '@/shared/utils/circuit-breaker.util';
 import { Content, GenerativeModel, GoogleGenerativeAI, Part } from '@google/generative-ai';
 import { Injectable, Logger } from '@nestjs/common';
+import CircuitBreaker from 'opossum';
 import { readChatModel } from '../utils/chat-model.util';
 import { AI_CONFIG } from '../utils/const.util';
 import { GEMINI_JSON_GENERATION_CONFIG } from '../utils/json-mode.util';
 import { buildTranscriptionPrompt } from '../utils/transcription-prompt.util';
 import { ChatHistoryMessage, ChatParams, ChatResponse, GenerateContentOptions, IAiProvider } from './ai-provider.interface';
 
+/** Chat and transcription replies can take a long time, so the timeout is generous. */
+const GEMINI_CALL_TIMEOUT_MS = 90_000;
+
 @Injectable()
 export class GeminiProvider implements IAiProvider {
     private readonly logger = new Logger(GeminiProvider.name);
     private readonly genAI: GoogleGenerativeAI;
+    /** Guards every model call: when Gemini is down, calls fail fast instead of hanging on the HTTP timeout. */
+    private readonly breaker: CircuitBreaker<[() => Promise<unknown>], unknown>;
 
     public constructor(private readonly configService: ConfigService) {
         const apiKey = process.env.GEMINI_API_KEY;
@@ -18,6 +25,7 @@ export class GeminiProvider implements IAiProvider {
             throw new Error('GEMINI_API_KEY environment variable is required');
         }
         this.genAI = new GoogleGenerativeAI(apiKey);
+        this.breaker = new CircuitBreaker<[() => Promise<unknown>], unknown>(async (call) => call(), externalBreakerOptions(GEMINI_CALL_TIMEOUT_MS));
     }
 
     /**
@@ -43,7 +51,8 @@ export class GeminiProvider implements IAiProvider {
             }
 
             // Execute request (SDK usually handles single string or array of parts)
-            const result = await model.generateContent(requestParts);
+            // The SDK's own timeout aborts the request too, so a timed-out call stops instead of running on.
+            const result = await this.callGuarded(async () => model.generateContent(requestParts, { timeout: GEMINI_CALL_TIMEOUT_MS }));
 
             if (!result.response) {
                 throw new Error('No response received from model');
@@ -106,7 +115,7 @@ export class GeminiProvider implements IAiProvider {
         });
 
         const contents = this.buildGeminiContents(params.history);
-        const result = await model.generateContent({ contents });
+        const result = await this.callGuarded(async () => model.generateContent({ contents }, { timeout: GEMINI_CALL_TIMEOUT_MS }));
         const response = result.response;
 
         const parts = response.candidates?.[0]?.content?.parts ?? [];
@@ -153,6 +162,10 @@ export class GeminiProvider implements IAiProvider {
         }
 
         return contents;
+    }
+
+    private async callGuarded<T>(call: () => Promise<T>): Promise<T> {
+        return this.breaker.fire(call) as Promise<T>;
     }
 
     private async getModel(userId?: string, useAudioModel = false, jsonMode = false): Promise<GenerativeModel> {

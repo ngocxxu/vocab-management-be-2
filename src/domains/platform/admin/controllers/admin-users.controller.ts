@@ -35,11 +35,10 @@ export class AdminUsersController {
     }
 
     @Delete(':id')
-    @ApiOperation({ summary: 'Delete a user from Supabase and the database (Admin only)' })
+    @ApiOperation({ summary: 'Delete a user from the database and Auth0 (Admin only)' })
     @ApiResponse({ status: HttpStatus.OK, description: 'The deleted user' })
     @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'Own account' })
     @ApiResponse({ status: HttpStatus.CONFLICT, description: 'Would leave no active admin' })
-    @ApiResponse({ status: HttpStatus.BAD_GATEWAY, description: 'Supabase delete failed; nothing was deleted locally' })
     public async remove(@CurrentUser() actor: User, @Param('id') id: string): Promise<UserDto> {
         return this.adminUsersService.remove(actor, id);
     }

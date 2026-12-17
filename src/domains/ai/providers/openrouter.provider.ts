@@ -56,7 +56,7 @@ export class OpenRouterProvider extends OpenAiCompatibleProvider implements IAiP
 
         try {
             // 4. Call API
-            const response = await axios.post(
+            const response = await this.postGuarded(
                 this.chatUrl,
                 {
                     model: openRouterModelName,

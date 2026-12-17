@@ -159,6 +159,17 @@ describe('ReminderScheduleRepository: first-N queries are ordered', () => {
         await repository.findInitialSentRemindersBefore(new Date('2026-11-16T09:00:00.000Z'), 20);
 
         // Assert
-        expect(prisma.reminderSchedule.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: { sentAt: 'asc' }, take: 20 }));
+        expect(prisma.reminderSchedule.findMany).toHaveBeenCalledWith(expect.objectContaining({ orderBy: [{ sentAt: 'asc' }, { id: 'asc' }], take: 20 }));
+    });
+
+    it('skips initial reminders that already have an escalation child', async () => {
+        // Arrange
+        const { repository, prisma } = createRepository();
+
+        // Act
+        await repository.findInitialSentRemindersBefore(new Date('2026-11-16T09:00:00.000Z'), 20);
+
+        // Assert
+        expect(prisma.reminderSchedule.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ escalations: { none: {} } }) }));
     });
 });
