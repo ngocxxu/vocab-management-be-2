@@ -4,6 +4,8 @@ import { ConfigDto } from '../dto';
 import { ConfigBadRequestException, SystemConfigNotFoundException, UserConfigNotFoundException } from '../exceptions';
 import { ConfigRepository } from '../repositories';
 
+const MAX_BATCH_KEYS = 20;
+
 @Injectable()
 export class ConfigService {
     public constructor(private readonly configRepository: ConfigRepository) {}
@@ -20,6 +22,31 @@ export class ConfigService {
         }
 
         return new ConfigDto(config);
+    }
+
+    /** Reads many system configs in one query. A key that is not set maps to null, so the caller can use its env default. */
+    public async getSystemConfigs(keysParam: string | undefined): Promise<Record<string, unknown>> {
+        const keys = [
+            ...new Set(
+                (keysParam ?? '')
+                    .split(',')
+                    .map((key) => key.trim())
+                    .filter((key) => key.length > 0),
+            ),
+        ];
+
+        if (keys.length === 0) {
+            throw new ConfigBadRequestException('Config keys are required');
+        }
+
+        if (keys.length > MAX_BATCH_KEYS) {
+            throw new ConfigBadRequestException(`At most ${MAX_BATCH_KEYS} config keys per request`);
+        }
+
+        const configs = await this.configRepository.findSystemConfigs(keys);
+        const valueByKey = new Map(configs.map((config) => [config.key, config.value]));
+
+        return Object.fromEntries(keys.map((key) => [key, valueByKey.get(key) ?? null]));
     }
 
     public async getUserConfig(userId: string, key: string): Promise<ConfigDto> {
