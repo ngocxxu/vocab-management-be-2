@@ -1,7 +1,7 @@
 import { LoggerService, RolesGuard } from '@/shared';
 import { CurrentUser, Roles } from '@/shared/decorators';
-import { Body, Controller, Delete, Get, HttpStatus, Param, Put, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Put, Query, UseGuards } from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiQuery, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Prisma, User, UserRole } from '@prisma/client';
 import { ConfigDto, ConfigInput } from '../dto';
 import { ConfigPipe } from '../pipes';
@@ -15,6 +15,16 @@ export class ConfigController {
         private readonly logger: LoggerService,
         private readonly configService: ConfigService,
     ) {}
+
+    @Get('system')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN])
+    @ApiOperation({ summary: 'Get many system configs in one call. Keys not set return null.' })
+    @ApiQuery({ name: 'keys', description: 'Comma-separated config keys, at most 20', example: 'ai.provider,ai.model' })
+    @ApiResponse({ status: HttpStatus.OK, description: 'Map of key to stored value, or null when unset' })
+    public async getSystemConfigs(@Query('keys') keys: string | undefined): Promise<Record<string, unknown>> {
+        return this.configService.getSystemConfigs(keys);
+    }
 
     @Get('system/:key')
     @UseGuards(RolesGuard)

@@ -20,6 +20,17 @@ export class ConfigRepository extends BaseRepository {
         });
     }
 
+    public async findSystemConfigs(keys: string[]): Promise<Config[]> {
+        return this.prisma.config.findMany({
+            where: {
+                scope: ConfigScope.SYSTEM,
+                userId: null,
+                key: { in: keys },
+                isActive: true,
+            },
+        });
+    }
+
     public async findUserConfig(userId: string, key: string): Promise<Config | null> {
         return this.prisma.config.findFirst({
             where: {
