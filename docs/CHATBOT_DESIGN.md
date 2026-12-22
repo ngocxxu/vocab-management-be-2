@@ -340,11 +340,12 @@ interface McpTool {
 Tools registered as static array in constructor. Each tool's `execute()` uses injected repositories.
 `ChatModule` imports `VocabModule`, `TrainerModule`, `NotificationModule`, `ReminderModule`.
 
-### Read Tools (15)
+### Read Tools (16)
 
 ```
 Vocab:
   lookup_vocab            minTier: GUEST
+  search_vocab_semantic   minTier: GUEST
   get_vocab_detail        minTier: GUEST
   get_related_words       minTier: GUEST
   get_random_vocab        minTier: GUEST

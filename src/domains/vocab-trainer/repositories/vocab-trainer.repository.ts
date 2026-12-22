@@ -9,6 +9,15 @@ import { AttemptKind, AttemptUndo, GRADING_STATUS, REGRADE_LIMIT } from '../util
 /** The submit fields the trainer DTO shows. The answers snapshot is left out: list and detail reads do not need it. */
 const ATTEMPT_SUMMARY = { select: { submittedAt: true, gradingStatus: true, regradeCount: true } } as const;
 
+/** The list read: each session's words and results, plus the attempt summary. */
+const TRAINER_LIST_INCLUDE = {
+    vocabAssignments: true,
+    results: true,
+    attempt: ATTEMPT_SUMMARY,
+} satisfies Prisma.VocabTrainerInclude;
+
+export type VocabTrainerListRow = Prisma.VocabTrainerGetPayload<{ include: typeof TRAINER_LIST_INCLUDE }>;
+
 @Injectable()
 export class VocabTrainerRepository extends BaseRepository {
     public constructor(prismaService: PrismaService) {
@@ -21,7 +30,7 @@ export class VocabTrainerRepository extends BaseRepository {
         skip: number,
         take: number,
         orderBy: Prisma.VocabTrainerOrderByWithRelationInput,
-    ): Promise<{ totalItems: number; trainers: VocabTrainer[] }> {
+    ): Promise<{ totalItems: number; trainers: VocabTrainerListRow[] }> {
         const where = buildPrismaWhere<VocabTrainerQueryParamsInput, Prisma.VocabTrainerWhereInput>(query, {
             stringFields: ['name', 'userId'],
             enumFields: ['questionType'],
@@ -41,11 +50,7 @@ export class VocabTrainerRepository extends BaseRepository {
             this.prisma.vocabTrainer.count({ where }),
             this.prisma.vocabTrainer.findMany({
                 where,
-                include: {
-                    vocabAssignments: true,
-                    results: true,
-                    attempt: ATTEMPT_SUMMARY,
-                },
+                include: TRAINER_LIST_INCLUDE,
                 orderBy,
                 skip,
                 take,

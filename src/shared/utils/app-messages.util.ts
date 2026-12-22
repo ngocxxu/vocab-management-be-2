@@ -15,6 +15,8 @@ const APP_MESSAGES = {
     },
     generationCancelled: { en: 'Generation cancelled.', vi: 'Đã dừng việc tạo nội dung.' },
     actionCancelled: { en: 'Action cancelled.', vi: 'Đã hủy thao tác.' },
+    toolRunning: { en: 'Working on your request…', vi: 'Đang xử lý yêu cầu của bạn…' },
+    actionDone: { en: 'Done.', vi: 'Đã xong.' },
 } as const;
 
 export type AppMessageKey = keyof typeof APP_MESSAGES;
