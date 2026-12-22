@@ -6,6 +6,10 @@ Cross-language semantic search over vocab: a query embedded with Gemini is match
 
 Terminology used below (orphan state/point, stale state/embedding, lease, candidate) is defined in [`GLOSSARY.md`](../../GLOSSARY.md).
 
+## Chat
+
+The AI chatbot reaches semantic search only through the read-only `search_vocab_semantic` tool (`mcp-tool-registry.service.ts`). The model decides when to call it; nothing is retrieved into the prompt up front.
+
 ## Why not embed on write
 
 Embedding synchronously on create/update would tie API latency to Gemini's, and a Gemini outage would break vocab creation entirely. Instead, a background worker polls for **stale state** and catches up — see [`docs/adr/0001-cdc-webhook-ignores-payload.md`](../adr/0001-cdc-webhook-ignores-payload.md) for why even the low-latency CDC path (Sequin) only nudges that poll, never writes anything itself.
