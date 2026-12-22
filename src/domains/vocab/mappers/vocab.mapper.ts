@@ -77,11 +77,12 @@ export class VocabMapper {
     public buildUpdateInput(updateVocabData: Partial<VocabUpdateInput>): Prisma.VocabUpdateInput {
         return {
             ...(updateVocabData.textSource && { textSource: updateVocabData.textSource }),
+            // Relation connects only: mixing scalar foreign keys with a relation connect fails Prisma validation.
             ...(updateVocabData.sourceLanguageCode && {
-                sourceLanguageCode: updateVocabData.sourceLanguageCode,
+                sourceLanguage: { connect: { code: updateVocabData.sourceLanguageCode } },
             }),
             ...(updateVocabData.targetLanguageCode && {
-                targetLanguageCode: updateVocabData.targetLanguageCode,
+                targetLanguage: { connect: { code: updateVocabData.targetLanguageCode } },
             }),
             ...(updateVocabData.languageFolderId && { languageFolder: { connect: { id: updateVocabData.languageFolderId } } }),
             ...(updateVocabData.textTargets && {
