@@ -470,7 +470,7 @@ describe('FillInBlankEvaluationProcessor AI timeout and incomplete replies (#18)
         // Assert
         expect(error).toHaveProperty('name', 'AiCallTimeoutError');
         expect(trainerRepository.markAttemptGradingFailed).toHaveBeenCalledWith('t1', 'u1', new Date(SUBMITTED_AT));
-        expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith('u1', 'j1', 'failed', { error: 'Fill-in-blank evaluation timed out after 30000ms' });
+        expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith('u1', 'j1', 'failed', { error: 'Fill-in-blank evaluation timed out after 90000ms' });
         expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
         expect(trainerRepository.runSerializableWithRetry).not.toHaveBeenCalled();
         expect(trainerRepository.createVocabTrainerResultsMany).not.toHaveBeenCalled();
