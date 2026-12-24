@@ -28,7 +28,7 @@ describe('VocabService.create and the daily vocab slot', () => {
             releaseVocabDailySlot: jest.fn().mockResolvedValue(undefined),
         };
         const vocabRelatedWordRepository = { clearCacheByVocabIds: jest.fn().mockResolvedValue(undefined) };
-        service = new VocabService(repository as never, unused, unused, planQuota as never, unused, vocabRelatedWordRepository as never, unused, unused, unused, unused);
+        service = new VocabService(repository as never, unused, unused, planQuota as never, unused, vocabRelatedWordRepository as never, unused, unused, unused, unused, unused);
         jest.spyOn(service as never, 'buildResponse' as never).mockResolvedValue({ id: 'v1' } as never);
     });
 

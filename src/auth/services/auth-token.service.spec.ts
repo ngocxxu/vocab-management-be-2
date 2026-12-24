@@ -1,3 +1,4 @@
+import type { LoggerService } from '@/shared/services/logger.service';
 import { UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createLocalJWKSet, exportJWK, generateKeyPair, JWK, JWTPayload, KeyLike, SignJWT } from 'jose';
@@ -8,6 +9,7 @@ const ISSUER = 'https://vocab-development.jp.auth0.com/';
 const AUDIENCE = 'https://api.vocab.test';
 const KID = 'test-key';
 const CLIENT_ID = 'web-client';
+const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as LoggerService;
 
 describe('AuthTokenService', () => {
     let privateKey: KeyLike;
@@ -32,7 +34,7 @@ describe('AuthTokenService', () => {
         };
         const config = { get: (key: string) => values[key] } as unknown as ConfigService;
         const jwksProvider = { getKeyResolver: () => jwks } as unknown as Auth0JwksProvider;
-        return { service: new AuthTokenService(config, jwksProvider) };
+        return { service: new AuthTokenService(config, jwksProvider, logger) };
     };
 
     const sign = async (claims: JWTPayload = {}, overrides: { iss?: string; aud?: string; exp?: string | number; sub?: string | null; key?: KeyLike; alg?: string } = {}) => {
@@ -139,7 +141,7 @@ describe('AuthTokenService', () => {
             let current = createLocalJWKSet({ keys: [{ ...publicJwk, kid: 'old-key', alg: 'RS256', use: 'sig' }] });
             const config = { get: (key: string) => ({ 'auth0.issuer': ISSUER, 'auth0.audience': AUDIENCE })[key] } as unknown as ConfigService;
             const jwksProvider = { getKeyResolver: () => current } as unknown as Auth0JwksProvider;
-            const service = new AuthTokenService(config, jwksProvider);
+            const service = new AuthTokenService(config, jwksProvider, logger);
             const token = await new SignJWT({})
                 .setProtectedHeader({ alg: 'RS256', kid: 'rotated-key' })
                 .setIssuer(ISSUER)

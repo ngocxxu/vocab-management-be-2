@@ -6,6 +6,15 @@ import { ConfigRepository } from '../repositories';
 
 const MAX_BATCH_KEYS = 20;
 
+/** AI provider and model choose what the platform pays for, so only an admin's system config may set them. */
+const isSystemOnlyKey = (key: string): boolean => key.startsWith('ai.');
+
+/**
+ * Keys another module owns. That module writes them with compare-and-set, so the generic system PUT and DELETE refuse them and
+ * a stale admin form cannot overwrite a value that is being changed.
+ */
+const MANAGED_SYSTEM_KEYS: ReadonlySet<string> = new Set(['ai.embedding']);
+
 @Injectable()
 export class ConfigService {
     public constructor(private readonly configRepository: ConfigRepository) {}
@@ -68,17 +77,10 @@ export class ConfigService {
     }
 
     public async getConfig(userId: string | null, key: string): Promise<unknown> {
-        const config = await this.configRepository.findConfig(userId, key);
+        // User rows never override AI keys, including rows written before they were blocked.
+        const config = await this.configRepository.findConfig(isSystemOnlyKey(key) ? null : userId, key);
 
-        if (config) {
-            return config.value;
-        }
-
-        if (key === 'ai.model') {
-            return null;
-        }
-
-        return null;
+        return config ? config.value : null;
     }
 
     public async setSystemConfig(key: string, value: Prisma.InputJsonValue): Promise<ConfigDto> {
@@ -90,8 +92,20 @@ export class ConfigService {
             throw new ConfigBadRequestException('Config value is required');
         }
 
+        if (MANAGED_SYSTEM_KEYS.has(key)) {
+            throw new ConfigBadRequestException(`Config key "${key}" is changed through its own endpoint`);
+        }
+
         const saved = await this.configRepository.upsertSystemConfig(key, value);
         return new ConfigDto(saved);
+    }
+
+    /**
+     * Writes a system config only while it still holds `expected` (null: nothing stored yet). False means another writer
+     * changed it first, so the caller must reload and decide again.
+     */
+    public async compareAndSetSystemConfig(key: string, expected: Prisma.InputJsonValue | null, next: Prisma.InputJsonValue): Promise<boolean> {
+        return this.configRepository.compareAndSetSystemConfig(key, expected, next);
     }
 
     public async setUserConfig(userId: string, key: string, value: Prisma.InputJsonValue): Promise<ConfigDto> {
@@ -107,12 +121,20 @@ export class ConfigService {
             throw new ConfigBadRequestException('Config value is required');
         }
 
+        if (isSystemOnlyKey(key)) {
+            throw new ConfigBadRequestException(`Config key "${key}" can only be set as a system config`);
+        }
+
         const config = await this.configRepository.upsertUserConfig(userId, key, value);
 
         return new ConfigDto(config);
     }
 
     public async deleteSystemConfig(key: string): Promise<ConfigDto> {
+        if (MANAGED_SYSTEM_KEYS.has(key)) {
+            throw new ConfigBadRequestException(`Config key "${key}" is changed through its own endpoint`);
+        }
+
         const config = await this.configRepository.findSystemConfigForUpdate(key);
 
         if (!config) {

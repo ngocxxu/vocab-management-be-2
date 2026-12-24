@@ -1,15 +1,19 @@
 import type { ActiveVocabTrainerJob } from '../dto/active-vocab-trainer-job.dto';
+import type { AiCallOptions } from '../providers/ai-provider.interface';
 import type { AiCallTrace } from '@/domains/ai/utils/ai-job.util';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
 import type { AppLocale } from '@/shared/utils/locale.util';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ExamJobStatusDto } from '../../vocab-trainer/dto/exam-job-status.dto';
 import { VocabWithTextTargets } from '../../vocab-trainer/utils';
+import { AI_TASK } from '../constants/ai-task.constant';
 import { AiGenerationException } from '../exceptions';
-import { AiProviderFactory } from '../providers/ai-provider.factory';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
 import {
     EvaluateTranslationParams,
     QueueAudioEvaluationParams,
+    QueueDialogueGenerationParams,
     QueueFillInBlankChoiceGenerationParams,
     QueueFillInBlankEvaluationParams,
     QueueJobResult,
@@ -24,15 +28,14 @@ import { AiFillInBlankGradingService } from './ai-fill-in-blank-grading.service'
 import { AiLanguageNameService } from './ai-language-name.service';
 import { AiMultipleChoiceService } from './ai-multiple-choice.service';
 import { AiQueueService } from './ai-queue.service';
+import { AiTaskRunner } from './ai-task-runner.service';
 import { AiTranslationEvaluationService } from './ai-translation-evaluation.service';
 import { AiTranslationService, TranslatedTextTargetResult } from './ai-translation.service';
 
 @Injectable()
 export class AiService {
-    private readonly logger = new Logger(AiService.name);
-
     public constructor(
-        private readonly providerFactory: AiProviderFactory,
+        private readonly aiTaskRunner: AiTaskRunner,
         private readonly translationService: AiTranslationService,
         private readonly multipleChoiceService: AiMultipleChoiceService,
         private readonly fillInBlankChoiceService: AiFillInBlankChoiceService,
@@ -41,6 +44,7 @@ export class AiService {
         private readonly translationEvaluationService: AiTranslationEvaluationService,
         private readonly queueService: AiQueueService,
         private readonly languageNameService: AiLanguageNameService,
+        private readonly logger: LoggerService,
     ) {}
 
     /**
@@ -53,15 +57,15 @@ export class AiService {
     /**
      * Generate multiple choice questions for vocabulary training
      */
-    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string): Promise<MultipleChoiceQuestion[]> {
-        return this.multipleChoiceService.generateMultipleChoiceQuestions(vocabList, userId);
+    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, call: AiCallOptions = {}): Promise<MultipleChoiceQuestion[]> {
+        return this.multipleChoiceService.generateMultipleChoiceQuestions(vocabList, userId, call);
     }
 
     /**
      * Generate fill-in-the-blank (cloze) multiple choice questions for vocabulary training
      */
-    public async generateFillInBlankChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string): Promise<MultipleChoiceQuestion[]> {
-        return this.fillInBlankChoiceService.generateFillInBlankChoiceQuestions(vocabList, userId);
+    public async generateFillInBlankChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, call: AiCallOptions = {}): Promise<MultipleChoiceQuestion[]> {
+        return this.fillInBlankChoiceService.generateFillInBlankChoiceQuestions(vocabList, userId, call);
     }
 
     /**
@@ -77,8 +81,9 @@ export class AiService {
         userId?: string,
         locale?: AppLocale,
         trace?: AiCallTrace,
+        call: AiCallOptions = {},
     ): Promise<Array<{ isCorrect: boolean; explanation?: string }>> {
-        return this.fillInBlankGradingService.evaluateAllFillInBlankAnswers(evaluations, userId, locale, trace);
+        return this.fillInBlankGradingService.evaluateAllFillInBlankAnswers(evaluations, userId, locale, trace, call);
     }
 
     public async getExamJobStatus(userId: string, vocabTrainerId: string, jobId: string): Promise<ExamJobStatusDto> {
@@ -91,6 +96,10 @@ export class AiService {
 
     public async queueMultipleChoiceGeneration(params: QueueMultipleChoiceGenerationParams): Promise<QueueJobResult> {
         return this.queueService.queueMultipleChoiceGeneration(params);
+    }
+
+    public async queueDialogueGeneration(params: QueueDialogueGenerationParams): Promise<QueueJobResult> {
+        return this.queueService.queueDialogueGeneration(params);
     }
 
     public async queueFillInBlankChoiceGeneration(params: QueueFillInBlankChoiceGenerationParams): Promise<QueueJobResult> {
@@ -109,16 +118,16 @@ export class AiService {
         return this.queueService.getActiveJobForTrainer(userId, vocabTrainerId);
     }
 
-    public async downloadAudioFromCloudinary(fileId: string): Promise<Buffer> {
-        return this.audioService.downloadAudioFromCloudinary(fileId);
+    public async downloadAudioFromCloudinary(fileId: string, call: AiCallOptions = {}): Promise<Buffer> {
+        return this.audioService.downloadAudioFromCloudinary(fileId, call);
     }
 
-    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguageCode: string, userId?: string, retryCount = 0): Promise<string> {
-        return this.audioService.transcribeAudio(audioBuffer, mimeType, sourceLanguageCode, userId, retryCount);
+    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguageCode: string, userId?: string, call: AiCallOptions = {}): Promise<string> {
+        return this.audioService.transcribeAudio(audioBuffer, mimeType, sourceLanguageCode, userId, call);
     }
 
-    public async evaluateTranslation(params: EvaluateTranslationParams): Promise<EvaluationResult> {
-        return this.translationEvaluationService.evaluateTranslation(params);
+    public async evaluateTranslation(params: EvaluateTranslationParams, call: AiCallOptions = {}): Promise<EvaluationResult> {
+        return this.translationEvaluationService.evaluateTranslation(params, call);
     }
 
     public formatMarkdownReport(evaluation: EvaluationResult, transcript: string): string {
@@ -131,7 +140,6 @@ export class AiService {
         targetLanguageCode: string,
         sourceLanguageCode: string,
         userId?: string,
-        retryCount = 0,
     ): Promise<{ dialogue: Array<{ speaker: string; text: string }> }> {
         try {
             const targetLanguageName = await this.languageNameService.getLanguageName(targetLanguageCode);
@@ -170,14 +178,15 @@ Format your response as JSON:
 Return ONLY the JSON object, no markdown formatting, no code blocks, no additional text.
                 `;
 
-            const provider = await this.providerFactory.getProvider(userId);
-            const text = await provider.generateContent(prompt, userId, { json: true });
+            const text = await this.aiTaskRunner.run(AI_TASK.DIALOGUE_GENERATION, userId, {}, async ({ provider, options }) =>
+                provider.generateContent(prompt, userId, { json: true, ...options }),
+            );
 
             return parseJsonOrThrow<{
                 dialogue: Array<{ speaker: string; text: string }>;
             }>(text);
         } catch (error: unknown) {
-            this.logger.error(`Error generating dialogue (attempt ${retryCount + 1}):`, error);
+            this.logger.error(`Error generating dialogue: ${describeError(error)}`);
             const detail = error instanceof Error ? error.message : String(error);
             throw new AiGenerationException(detail);
         }

@@ -10,7 +10,7 @@ describe('AiQueueService locale', () => {
             toResponse: jest.fn(),
         };
         const unused = {} as never;
-        const service = new AiQueueService(unused, unused, unused, fillInBlankProducer as never, lock as never);
+        const service = new AiQueueService(unused, unused, unused, fillInBlankProducer as never, lock as never, unused);
 
         // Act
         await service.queueFillInBlankEvaluation({

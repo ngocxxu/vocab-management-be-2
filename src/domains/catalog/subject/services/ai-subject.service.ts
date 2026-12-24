@@ -1,21 +1,26 @@
-import { AiProviderFactory } from '@/domains/ai/providers/ai-provider.factory';
+import { AI_TASK } from '@/domains/ai/constants/ai-task.constant';
+import { AiTaskRunner } from '@/domains/ai/services/ai-task-runner.service';
 import { findItemArray } from '@/domains/ai/utils/ai-items.util';
 import { parseJsonOrThrow } from '@/domains/ai/utils/ai-json.util';
-import { Injectable, Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Injectable } from '@nestjs/common';
 import { normalizeSubjectName } from '../utils';
 
 @Injectable()
 export class AiSubjectService {
-    private readonly logger = new Logger(AiSubjectService.name);
-
-    public constructor(private readonly providerFactory: AiProviderFactory) {}
+    public constructor(
+        private readonly aiTaskRunner: AiTaskRunner,
+        private readonly logger: LoggerService,
+    ) {}
 
     public async suggestSubjects(textTarget: string, targetLanguageCode: string, userId?: string): Promise<string[]> {
         const prompt = this.buildPrompt(textTarget, targetLanguageCode);
 
         try {
-            const provider = await this.providerFactory.getProvider(userId);
-            const raw = await provider.generateContent(prompt, userId, { json: true });
+            const raw = await this.aiTaskRunner.run(AI_TASK.SUBJECT_SUGGESTION, userId, {}, async ({ provider, options }) =>
+                provider.generateContent(prompt, userId, { json: true, ...options }),
+            );
             // Accept { items: [...] } (JSON mode) or a bare array
             const items = findItemArray(parseJsonOrThrow<unknown>(raw));
 
@@ -30,7 +35,7 @@ export class AiSubjectService {
                 .filter((name) => name.length >= 2)
                 .slice(0, 5);
         } catch (error) {
-            this.logger.error(`Failed to generate subject suggestions for "${textTarget}":`, error);
+            this.logger.error(`Failed to generate subject suggestions: ${describeError(error)}`);
             return [];
         }
     }

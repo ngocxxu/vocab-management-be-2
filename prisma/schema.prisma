@@ -262,7 +262,7 @@ model VocabEmbeddingState {
   /// this, so no embedding API call is made.
   contentHash String? @map("content_hash")
 
-  /// `EMBEDDING_SPEC_ID` (e.g. "gemini-embedding-001:768") observed at last
+  /// `embeddingSpecId()` (e.g. "gemini-embedding-001:768:vocab_embeddings") observed at last
   /// successful embed. Second exact gate alongside contentHash: a row is only
   /// left un-re-embedded when BOTH the text hash AND this spec are unchanged,
   /// so bumping EMBEDDING_SPEC in code makes every row due again without
@@ -857,4 +857,26 @@ model ChatMessage {
 
   @@index([userId, createdAt(sort: Asc)])
   @@map("chat_messages")
+}
+
+enum AiCallStatus {
+  OK
+  TIMEOUT
+  CANCELLED
+  REJECTED
+  ERROR
+}
+
+// One row per provider call made for an AI task. AiCallLogService deletes rows older than 30 days.
+model AiCallLog {
+  id        String       @id @default(cuid()) @map("id")
+  task      String       @map("task")
+  provider  String       @map("provider")
+  model     String       @map("model")
+  status    AiCallStatus @map("status")
+  latencyMs Int          @map("latency_ms")
+  createdAt DateTime     @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("ai_call_log")
 }

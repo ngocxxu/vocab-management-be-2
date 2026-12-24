@@ -1,5 +1,6 @@
 import type { Auth0IdToken, AuthUser } from '../interfaces/auth-user.interface';
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Request } from 'express';
 import { JWTPayload, jwtVerify } from 'jose';
@@ -10,11 +11,10 @@ const AUTH0_ALGORITHMS = ['RS256'];
 
 @Injectable()
 export class AuthTokenService {
-    private readonly logger = new Logger(AuthTokenService.name);
-
     public constructor(
         private readonly configService: ConfigService,
         private readonly auth0Jwks: Auth0JwksProvider,
+        private readonly logger: LoggerService,
     ) {}
 
     public extractBearerToken(request: Request): string | null {

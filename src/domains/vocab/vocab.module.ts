@@ -9,12 +9,21 @@ import { NotificationModule } from '../notification/notification.module';
 import { ConfigModule } from '../platform/config/config.module';
 import { EventsModule } from '../platform/events/events.module';
 import { EReminderType } from '../reminder/utils';
-import { TextTargetController, VocabController } from './controllers';
+import { EmbeddingModelController, TextTargetController, VocabController } from './controllers';
 import { CdcWebhookController } from './controllers/cdc-webhook.controller';
 import { VocabGenerateTextTargetProcessor } from './processors/vocab-generate-text-target.processor';
 import { VocabTranslationProcessor } from './processors/vocab-translation.processor';
 import { FsrsRepository, VocabEmbeddingRepository, VocabMasteryRepository, VocabRelatedWordRepository, VocabRepository } from './repositories';
-import { FsrsReviewService, FsrsService, FsrsSessionService, FsrsStatsService, VocabMasteryService, VocabRelatedWordService, VocabService } from './services';
+import {
+    EmbeddingModelAdminService,
+    FsrsReviewService,
+    FsrsService,
+    FsrsSessionService,
+    FsrsStatsService,
+    VocabMasteryService,
+    VocabRelatedWordService,
+    VocabService,
+} from './services';
 import { QdrantService } from './services/qdrant.service';
 import { VocabEmbeddingWorkerService } from './services/vocab-embedding-worker.service';
 import { VocabTextTargetService } from './services/vocab-text-target.service';
@@ -31,7 +40,7 @@ import { VocabTextTargetService } from './services/vocab-text-target.service';
         ConfigModule,
         BullModule.registerQueue({ name: EReminderType.VOCAB_GENERATE_TEXT_TARGET }),
     ],
-    controllers: [VocabController, TextTargetController, CdcWebhookController],
+    controllers: [VocabController, TextTargetController, CdcWebhookController, EmbeddingModelController],
     providers: [
         VocabRepository,
         VocabMasteryRepository,
@@ -50,6 +59,7 @@ import { VocabTextTargetService } from './services/vocab-text-target.service';
         VocabGenerateTextTargetProcessor,
         QdrantService,
         VocabEmbeddingWorkerService,
+        EmbeddingModelAdminService,
     ],
     exports: [
         VocabService,

@@ -1,5 +1,7 @@
-import { EMBEDDING_SPEC } from '@/domains/ai/constants';
-import { Injectable, Logger } from '@nestjs/common';
+import { EMBEDDING_MODELS, type EmbeddingModelSpec } from '@/domains/ai/constants';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
 import { QdrantClient } from '@qdrant/js-client-rest';
@@ -44,27 +46,34 @@ export interface VocabSearchGroup {
     hits: VocabSearchHit[];
 }
 
+/**
+ * Every collection function takes the model it works on. Each model has its own collection, so a caller always
+ * says which vector space it means: search passes the serving model, the worker passes the target model.
+ */
 @Injectable()
 export class QdrantService {
-    private readonly logger = new Logger(QdrantService.name);
     private readonly client: QdrantClient;
     private readonly breaker: CircuitBreaker<[() => Promise<unknown>], unknown>;
-    private collectionEnsured = false;
+    /** Collections already checked in this process. Each model has its own collection, so each one is checked once. */
+    private readonly ensuredCollections = new Set<string>();
 
-    public constructor(private readonly configService: ConfigService) {
+    public constructor(
+        private readonly configService: ConfigService,
+        private readonly logger: LoggerService,
+    ) {
         const url = this.configService.getOrThrow<string>('qdrant.url');
         const apiKey = this.configService.getOrThrow<string>('qdrant.apiKey');
         this.client = new QdrantClient({ url, apiKey });
 
         this.breaker = new CircuitBreaker(async (operation: () => Promise<unknown>) => operation(), BREAKER_OPTIONS);
         this.breaker.on('open', () => this.logger.warn('Qdrant circuit opened — failing fast until it half-opens'));
-        this.breaker.on('close', () => this.logger.log('Qdrant circuit closed'));
+        this.breaker.on('close', () => this.logger.info('Qdrant circuit closed'));
     }
 
     /**
      * Qdrant Cloud free tier clusters auto-suspend after 1 week of no usage and
      * get deleted after 4 weeks. The docs don't define "usage", so this issues a
-     * real read (not just a ping) against the collection. Mon & Thu 03:00 keeps
+     * real read (not just a ping) against every model's collection. Mon & Thu 03:00 keeps
      * the longest gap under 4 days, well inside the 7-day suspend window even if
      * one run is missed. Errors are swallowed — a failed keep-alive must never
      * crash the process, and the next scheduled run tries again.
@@ -72,26 +81,43 @@ export class QdrantService {
     @Cron('0 3 * * 1,4', { name: 'qdrant-keep-alive' })
     public async keepAlive(): Promise<void> {
         try {
-            await this.ensureCollection();
-            await this.run(async () => this.client.count(EMBEDDING_SPEC.collection, { exact: false }));
+            for (const spec of EMBEDDING_MODELS) {
+                await this.ensureCollection(spec);
+                await this.run(async () => this.client.count(spec.collection, { exact: false }));
+            }
         } catch (error) {
-            this.logger.warn(`Qdrant keep-alive failed: ${error instanceof Error ? error.message : String(error)}`);
+            this.logger.warn(`Qdrant keep-alive failed: ${describeError(error)}`);
         }
     }
 
     /** @param pointId UUID v5 from `toVocabPointId` — a raw cuid is rejected with 400. */
-    public async upsert(pointId: string, vector: number[], payload: VocabPointPayload): Promise<void> {
-        await this.ensureCollection();
+    public async upsert(spec: EmbeddingModelSpec, pointId: string, vector: number[], payload: VocabPointPayload): Promise<void> {
+        await this.ensureCollection(spec);
         await this.run(async () =>
-            this.client.upsert(EMBEDDING_SPEC.collection, {
+            this.client.upsert(spec.collection, {
                 wait: true,
                 points: [{ id: pointId, vector, payload }],
             }),
         );
     }
 
-    public async search(vector: number[], userId: string, limit: number, languageFolderId?: string): Promise<VocabSearchHit[]> {
-        await this.ensureCollection();
+    /**
+     * Changes payload fields on an existing point and keeps its vector. Used when a vocab moves to another folder and its text did
+     * not change, so search filters see the new folder without another embedding call.
+     */
+    public async setPayload(spec: EmbeddingModelSpec, pointId: string, payload: Partial<VocabPointPayload>): Promise<void> {
+        await this.ensureCollection(spec);
+        await this.run(async () =>
+            this.client.setPayload(spec.collection, {
+                wait: true,
+                points: [pointId],
+                payload,
+            }),
+        );
+    }
+
+    public async search(spec: EmbeddingModelSpec, vector: number[], userId: string, limit: number, languageFolderId?: string): Promise<VocabSearchHit[]> {
+        await this.ensureCollection(spec);
 
         // Filtering by userId inside the query, never after: post-filtering would
         // leak other users' vocab into the ranking and silently shrink results.
@@ -101,10 +127,10 @@ export class QdrantService {
         }
 
         const result = (await this.run(async () =>
-            this.client.query(EMBEDDING_SPEC.collection, {
+            this.client.query(spec.collection, {
                 query: vector,
                 filter: { must },
-                score_threshold: EMBEDDING_SPEC.scoreThreshold,
+                score_threshold: spec.scoreThreshold,
                 limit,
                 with_payload: true,
             }),
@@ -128,16 +154,16 @@ export class QdrantService {
      * language. Qdrant does this server-side in one round trip; `group_by`
      * works here because `languageFolderId` is already a keyword payload index.
      */
-    public async searchGrouped(vector: number[], userId: string, groupCount: number, groupSize: number): Promise<VocabSearchGroup[]> {
-        await this.ensureCollection();
+    public async searchGrouped(spec: EmbeddingModelSpec, vector: number[], userId: string, groupCount: number, groupSize: number): Promise<VocabSearchGroup[]> {
+        await this.ensureCollection(spec);
 
         const result = (await this.run(async () =>
-            this.client.queryGroups(EMBEDDING_SPEC.collection, {
+            this.client.queryGroups(spec.collection, {
                 query: vector,
                 filter: { must: [{ key: 'userId', match: { value: userId } }] },
                 group_by: 'languageFolderId',
                 group_size: groupSize,
-                score_threshold: EMBEDDING_SPEC.scoreThreshold,
+                score_threshold: spec.scoreThreshold,
                 limit: groupCount,
                 with_payload: true,
             }),
@@ -158,31 +184,31 @@ export class QdrantService {
     }
 
     /** @param pointIds UUID v5 values, not cuids. */
-    public async deleteByIds(pointIds: string[]): Promise<void> {
+    public async deleteByIds(spec: EmbeddingModelSpec, pointIds: string[]): Promise<void> {
         if (pointIds.length === 0) {
             return;
         }
-        await this.ensureCollection();
-        await this.run(async () => this.client.delete(EMBEDDING_SPEC.collection, { wait: true, points: pointIds }));
+        await this.ensureCollection(spec);
+        await this.run(async () => this.client.delete(spec.collection, { wait: true, points: pointIds }));
     }
 
     /**
-     * Every stored point's `vocabId`, for the rare full-drift reconcile.
+     * Every stored point's `vocabId` in one model's collection, for the rare full-drift reconcile.
      *
      * Routine deletions do not need this: a deleted vocab leaves a tombstone row
      * in `vocab_embedding_state`, which the worker finds with a SQL anti-join.
      * This exists only to catch points whose state row vanished without the
      * Qdrant delete landing.
      */
-    public async scrollVocabIds(): Promise<string[]> {
-        await this.ensureCollection();
+    public async scrollVocabIds(spec: EmbeddingModelSpec): Promise<string[]> {
+        await this.ensureCollection(spec);
 
         const vocabIds: string[] = [];
         let offset: string | number | Record<string, unknown> | null | undefined;
 
         do {
             const page = (await this.run(async () =>
-                this.client.scroll(EMBEDDING_SPEC.collection, {
+                this.client.scroll(spec.collection, {
                     limit: SCROLL_PAGE_SIZE,
                     offset,
                     with_payload: true,
@@ -207,45 +233,43 @@ export class QdrantService {
         return this.breaker.fire(operation as () => Promise<unknown>) as Promise<T>;
     }
 
-    private async ensureCollection(): Promise<void> {
-        if (this.collectionEnsured) {
+    private async ensureCollection(spec: EmbeddingModelSpec): Promise<void> {
+        if (this.ensuredCollections.has(spec.collection)) {
             return;
         }
 
         const { collections } = (await this.run(async () => this.client.getCollections())) as { collections: { name: string }[] };
-        const exists = collections.some((collection) => collection.name === EMBEDDING_SPEC.collection);
+        const exists = collections.some((collection) => collection.name === spec.collection);
 
         if (!exists) {
-            this.logger.log(`Creating Qdrant collection "${EMBEDDING_SPEC.collection}" (size=${EMBEDDING_SPEC.dimensions}, distance=Cosine)`);
+            this.logger.info(`Creating Qdrant collection "${spec.collection}" (size=${spec.dimensions}, distance=Cosine)`);
             await this.run(async () =>
-                this.client.createCollection(EMBEDDING_SPEC.collection, {
-                    vectors: { size: EMBEDDING_SPEC.dimensions, distance: 'Cosine' },
+                this.client.createCollection(spec.collection, {
+                    vectors: { size: spec.dimensions, distance: 'Cosine' },
                 }),
             );
         } else {
-            await this.assertDimensionsMatch();
+            await this.assertDimensionsMatch(spec);
         }
 
-        await this.ensurePayloadIndexes();
-        this.collectionEnsured = true;
+        await this.ensurePayloadIndexes(spec);
+        this.ensuredCollections.add(spec.collection);
     }
 
     /**
-     * Catches the case where EMBEDDING_SPEC.model/dimensions changed but
-     * `collection` was left pointing at an existing collection sized for the
-     * old model. Without this, upserts fail with a 400 from Qdrant and pile up
-     * behind the worker's retry backoff — silently, since nothing surfaces it.
+     * Catches the case where a model's dimensions changed but its `collection` still points at a collection sized for the old model.
+     * Without this, upserts fail with a 400 from Qdrant and pile up behind the worker's retry backoff, silently.
      */
-    private async assertDimensionsMatch(): Promise<void> {
-        const info = (await this.run(async () => this.client.getCollection(EMBEDDING_SPEC.collection))) as {
+    private async assertDimensionsMatch(spec: EmbeddingModelSpec): Promise<void> {
+        const info = (await this.run(async () => this.client.getCollection(spec.collection))) as {
             config: { params: { vectors: { size: number } } };
         };
         const actualSize = info.config.params.vectors.size;
 
-        if (actualSize !== EMBEDDING_SPEC.dimensions) {
+        if (actualSize !== spec.dimensions) {
             throw new Error(
-                `Qdrant collection "${EMBEDDING_SPEC.collection}" has vector size ${actualSize}, but EMBEDDING_SPEC.dimensions is ${EMBEDDING_SPEC.dimensions}. ` +
-                    'Give EMBEDDING_SPEC.collection a new name for this model generation — see the upgrade runbook in docs/features/semantic-search.md.',
+                `Qdrant collection "${spec.collection}" has vector size ${actualSize}, but model "${spec.key}" needs ${spec.dimensions}. ` +
+                    'Give this model a new collection name — see the upgrade runbook in docs/features/semantic-search.md.',
             );
         }
     }
@@ -262,10 +286,10 @@ export class QdrantService {
      * collection missing an index gets repaired. Creating one that already
      * exists is a no-op.
      */
-    private async ensurePayloadIndexes(): Promise<void> {
+    private async ensurePayloadIndexes(spec: EmbeddingModelSpec): Promise<void> {
         for (const fieldName of FILTERABLE_PAYLOAD_FIELDS) {
             await this.run(async () =>
-                this.client.createPayloadIndex(EMBEDDING_SPEC.collection, {
+                this.client.createPayloadIndex(spec.collection, {
                     field_name: fieldName,
                     field_schema: 'keyword',
                     wait: true,

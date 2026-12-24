@@ -312,7 +312,7 @@ describeWithDb('AI queue joins a running evaluation (real Redis)', () => {
         redis = new Redis(redisUrl);
         lock = new VocabTrainerJobLockService({ client: redis } as never, logger as never);
         producer = { evaluateAnswers: jest.fn().mockResolvedValue({ jobId: 'first-job' }) };
-        queue = new AiQueueService(unused, unused, unused, producer as never, lock);
+        queue = new AiQueueService(unused, unused, unused, producer as never, lock, unused);
     });
 
     afterAll(async () => {

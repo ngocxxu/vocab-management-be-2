@@ -1,3 +1,4 @@
+import type { LoggerService } from '@/shared/services/logger.service';
 import { MailProvider } from '../providers';
 import { EmailService } from './email.service';
 
@@ -5,7 +6,8 @@ const examPayload = { firstName: 'Ann', testName: 'Exam words', examUrl: 'https:
 
 function createService() {
     const sendMail = jest.fn().mockResolvedValue(undefined);
-    const service = new EmailService({ sendMail } as unknown as MailProvider);
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as LoggerService;
+    const service = new EmailService({ sendMail } as unknown as MailProvider, logger);
 
     return { service, sendMail };
 }

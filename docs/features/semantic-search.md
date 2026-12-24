@@ -80,3 +80,36 @@ Changing any of these requires re-embedding every row, so they're pinned as cons
 - Vector size: 768 (MRL truncation of `gemini-embedding-001`'s native 3072)
 - Embedding text: `textSource` + `textTargets` only — no explanations or examples (`build-embedding-text.util.ts`)
 - Distance metric: Cosine
+
+## Switching the embedding model
+
+The admin picks the model in System > AI > Embedding model (`GET`/`PUT /config/embedding`). The worker builds the vectors in the background. Search switches only when the build is complete. See [ADR 0010](../adr/0010-admin-selectable-embedding-model.md).
+
+Two pointers are stored in `ai.embedding`:
+
+- `serving`: the model search reads.
+- `target`: the model the worker builds. It becomes `serving` only when zero rows are pending for it (**promote**).
+
+### Add a new model (once per model)
+
+1. Add an entry to `EMBEDDING_MODELS` in `src/domains/ai/constants/embedding-spec.constant.ts`. Use a **new** `collection` name and a **measured** `scoreThreshold`. Never reuse a collection name for another model.
+2. Run the tests, then deploy. The key appears in `models` of `GET /config/embedding`. Nothing changes for search yet.
+3. Estimate the cost before any paid call: about one Gemini call per vocab row, plus two per edit during the build. Get the owner's OK first.
+
+### Run a switch
+
+1. Admin picks the model and confirms. This is `PUT /config/embedding {"target": "<key>"}`.
+2. Watch `GET /config/embedding`. `progress.pending` goes to 0. A `progress.failing` count that stays above 0 means a row keeps failing. Check the worker logs for Gemini quota errors or `EOPENBREAKER`.
+3. When `pending` is 0, the worker promotes: `serving` becomes `target`. Run a few semantic searches to check the results.
+
+### Cancel or roll back
+
+- **Cancel** during a build: set `target` back to `serving`. Search keeps the old model. The state tracks one spec per row, so the old collection is rebuilt row by row. Plan for a full re-embed of every row.
+- **Roll back** after a promote: the same as a switch to the old key. It re-embeds every row.
+- Old collections are not deleted. Delete one by hand only after the rollback window closes.
+
+### Errors you may see
+
+- `Unknown embedding model "<key>"` (400): the key is not in `EMBEDDING_MODELS`.
+- `The embedding model setting changed while you were saving. Reload the page and try again.` (409): another admin changed it first.
+- `Qdrant collection "<name>" has vector size X, but model "<key>" needs Y.`: the collection was sized for an older model. Use a new collection name.

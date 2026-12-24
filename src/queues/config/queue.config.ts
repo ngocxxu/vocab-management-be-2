@@ -36,6 +36,16 @@ export const QUEUE_CONFIG: Record<EReminderType, QueueWorkerConfig> = {
             removeOnFail: 500,
         },
     },
+    [EReminderType.DIALOGUE_GENERATION]: {
+        concurrency: 2,
+        defaultJobOptions: {
+            timeout: AI_JOB_TIMEOUT_MS,
+            attempts: 3,
+            backoff: exponentialBackoff,
+            removeOnComplete: 100,
+            removeOnFail: 500,
+        },
+    },
     [EReminderType.FILL_IN_BLANK_CHOICE_GENERATION]: {
         concurrency: 2,
         defaultJobOptions: {

@@ -1,4 +1,3 @@
-import { Logger } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { PlanQuotaExceededException } from '../exceptions';
 import { PlanRepository } from '../repositories';
@@ -23,8 +22,15 @@ describe('PlanQuotaService plan limits', () => {
         const languageFolderRepository = { countByUserId: jest.fn().mockResolvedValue(options.folderCount ?? 0) };
         const subjectRepository = { countByUserId: jest.fn().mockResolvedValue(options.subjectCount ?? 0) };
         const redisService = { client: redis };
-        const service = new PlanQuotaService(languageFolderRepository as never, subjectRepository as never, redisService as never, planRepository as unknown as PlanRepository);
-        return { service, redis, planRepository, languageFolderRepository, subjectRepository };
+        const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
+        const service = new PlanQuotaService(
+            languageFolderRepository as never,
+            subjectRepository as never,
+            redisService as never,
+            planRepository as unknown as PlanRepository,
+            logger as never,
+        );
+        return { service, redis, planRepository, languageFolderRepository, subjectRepository, logger };
     };
 
     describe('ADMIN', () => {
@@ -161,23 +167,19 @@ describe('PlanQuotaService plan limits', () => {
 
     describe('corrupt stored limits', () => {
         it('logs a warning naming the role and key before falling back to the default', async () => {
-            const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-            const { service } = createService({ plan: { limits: { subjects: 2.5 }, isActive: true }, subjectCount: 0 });
+            const { service, logger } = createService({ plan: { limits: { subjects: 2.5 }, isActive: true }, subjectCount: 0 });
 
             await service.assertCreationQuota('guest-1', UserRole.GUEST, 'subject');
 
-            expect(warn).toHaveBeenCalledWith(expect.stringContaining('subjects'));
-            warn.mockRestore();
+            expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('subjects'));
         });
 
         it('does not log for a key that is simply missing', async () => {
-            const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
-            const { service } = createService({ plan: { limits: {}, isActive: true }, subjectCount: 0 });
+            const { service, logger } = createService({ plan: { limits: {}, isActive: true }, subjectCount: 0 });
 
             await service.assertCreationQuota('guest-1', UserRole.GUEST, 'subject');
 
-            expect(warn).not.toHaveBeenCalled();
-            warn.mockRestore();
+            expect(logger.warn).not.toHaveBeenCalled();
         });
     });
 

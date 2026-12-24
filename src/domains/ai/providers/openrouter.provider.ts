@@ -1,20 +1,24 @@
 import { ConfigService } from '@/domains/platform/config/services';
-import { Injectable, Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Injectable } from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
 import { readChatModel } from '../utils/chat-model.util';
 import { AI_CONFIG } from '../utils/const.util';
 import { OPENAI_JSON_OBJECT_FORMAT } from '../utils/json-mode.util';
 import { buildTranscriptionPrompt } from '../utils/transcription-prompt.util';
-import { GenerateContentOptions, IAiProvider } from './ai-provider.interface';
+import { GenerateContentOptions, IAiProvider, TranscribeOptions } from './ai-provider.interface';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider';
 
 @Injectable()
 export class OpenRouterProvider extends OpenAiCompatibleProvider implements IAiProvider {
-    protected readonly logger = new Logger(OpenRouterProvider.name);
     protected readonly apiKey: string;
     protected readonly chatUrl = 'https://openrouter.ai/api/v1/chat/completions';
 
-    public constructor(private readonly configService: ConfigService) {
+    public constructor(
+        private readonly configService: ConfigService,
+        protected readonly logger: LoggerService,
+    ) {
         super();
         const apiKey = process.env.OPENROUTER_API_KEY;
         if (!apiKey) {
@@ -26,7 +30,7 @@ export class OpenRouterProvider extends OpenAiCompatibleProvider implements IAiP
     public async generateContent(prompt: string, userId?: string, options?: GenerateContentOptions): Promise<string> {
         // 1. Prepare Model & Logic common
         const hasAudio = !!(options?.audioBuffer && options?.audioMimeType);
-        const modelName = hasAudio ? await this.getAudioModelName(userId) : await this.getModelName(userId);
+        const modelName = options?.model ?? (hasAudio ? await this.getAudioModelName(userId) : await this.getModelName(userId));
         const openRouterModelName = this.mapModelNameToOpenRouter(modelName);
 
         // 2. Build Content Payload
@@ -69,6 +73,7 @@ export class OpenRouterProvider extends OpenAiCompatibleProvider implements IAiP
                     // JSON mode only for text requests; audio requests keep their plain transcript reply
                     ...(options?.json && !hasAudio && OPENAI_JSON_OBJECT_FORMAT),
                 },
+                options ?? {},
                 {
                     headers: {
                         Authorization: `Bearer ${this.apiKey}`,
@@ -84,12 +89,15 @@ export class OpenRouterProvider extends OpenAiCompatibleProvider implements IAiP
         }
     }
 
-    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string): Promise<string> {
+    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string, options?: TranscribeOptions): Promise<string> {
         const prompt = buildTranscriptionPrompt(sourceLanguage);
 
         const result = await this.generateContent(prompt, userId, {
             audioBuffer,
             audioMimeType: mimeType,
+            model: options?.model,
+            signal: options?.signal,
+            timeoutMs: options?.timeoutMs,
         });
 
         return result.trim();
@@ -132,19 +140,14 @@ export class OpenRouterProvider extends OpenAiCompatibleProvider implements IAiP
             } else if (statusCode === 429) {
                 errorMessage = 'OpenRouter API: Rate limit exceeded. Please try again later.';
             } else if (statusCode === 400) {
-                errorMessage = `OpenRouter API: Bad request. ${errorData?.error?.message || ''}`;
+                errorMessage = 'OpenRouter API: Bad request.';
             } else if (statusCode) {
-                errorMessage = `OpenRouter API: Request failed with status ${statusCode}. ${errorData?.error?.message || ''}`;
+                errorMessage = `OpenRouter API: Request failed with status ${statusCode}.`;
             }
 
-            this.logger.error(`${errorMessage}`, {
-                statusCode,
-                errorData,
-                model: modelName,
-                operation,
-            });
+            this.logger.error(`${errorMessage} statusCode=${statusCode ?? 'none'} type=${errorData?.error?.type ?? 'none'} model=${modelName} operation=${operation}`);
         } else {
-            this.logger.error(`OpenRouter API ${operation} error:`, error);
+            this.logger.error(`OpenRouter API ${operation} error: ${describeError(error)}`);
         }
     }
 

@@ -1,11 +1,11 @@
+import { AI_PROVIDER_VALUES } from '@/domains/ai/constants/ai-provider.constant';
+import { AI_TASK_CONFIG_PREFIX, isAiTask } from '@/domains/ai/constants/ai-task.constant';
 import { JoiValidationPipe } from '@/shared';
 import { Inject, Injectable, PipeTransform } from '@nestjs/common';
 import { REQUEST } from '@nestjs/core';
 import { Prisma } from '@prisma/client';
 import * as Joi from 'joi';
 import { ConfigInput } from '../dto';
-
-const AI_PROVIDER_VALUES = ['gemini', 'openrouter', 'groq', 'omniroute', 'cloudflare'] as const;
 
 // One validator for every AI provider key, so the allowed list has a single source. The label names the key in each message.
 const aiProviderValue = (label: string): Joi.StringSchema =>
@@ -17,6 +17,35 @@ const aiProviderValue = (label: string): Joi.StringSchema =>
             'any.required': `${label} is required`,
             'any.only': `${label} must be one of: ${AI_PROVIDER_VALUES.map((provider) => `"${provider}"`).join(', ')}`,
         });
+
+// One ai.task.<task> value: a provider from the list plus a non-empty model id. A task name that is not known is rejected.
+const aiTaskValue = (task: string): Joi.Schema => {
+    if (!isAiTask(task)) {
+        return Joi.any()
+            .required()
+            .custom((_value, helpers) => helpers.error('any.invalid'))
+            .messages({ 'any.required': 'Config value is required', 'any.invalid': `Unknown AI task: ${task}` });
+    }
+
+    return Joi.object({
+        provider: aiProviderValue(`AI task ${task} provider`),
+        model: Joi.string()
+            .trim()
+            .min(1)
+            .required()
+            .messages({
+                'string.base': `AI task ${task} model must be a string`,
+                'string.empty': `AI task ${task} model is required`,
+                'string.min': `AI task ${task} model is required`,
+                'any.required': `AI task ${task} model is required`,
+            }),
+    })
+        .required()
+        .messages({
+            'object.base': `AI task ${task} must be an object with provider and model`,
+            'any.required': `AI task ${task} must be an object with provider and model`,
+        });
+};
 
 @Injectable()
 export class ConfigPipe extends JoiValidationPipe implements PipeTransform<unknown, ConfigInput> {
@@ -70,6 +99,10 @@ export class ConfigPipe extends JoiValidationPipe implements PipeTransform<unkno
                     'any.required': 'AI audio model is required',
                 }),
             });
+        }
+
+        if (key?.startsWith(AI_TASK_CONFIG_PREFIX)) {
+            return baseSchema.keys({ value: aiTaskValue(key.slice(AI_TASK_CONFIG_PREFIX.length)) });
         }
 
         return baseSchema;

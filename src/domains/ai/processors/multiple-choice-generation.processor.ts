@@ -42,7 +42,7 @@ export class MultipleChoiceGenerationProcessor {
 
             this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'generating');
 
-            const questions = await withAiCallTimeout(this.aiService.generateMultipleChoiceQuestions(vocabList, userId), 'Multiple choice generation');
+            const questions = await withAiCallTimeout(async (call) => this.aiService.generateMultipleChoiceQuestions(vocabList, userId, call), 'Multiple choice generation');
 
             await this.vocabTrainerRepository.updateVocabTrainerFields(vocabTrainerId, {
                 questionAnswers: questions.map((question) => ({

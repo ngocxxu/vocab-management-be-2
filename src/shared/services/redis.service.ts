@@ -1,15 +1,18 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import Redis from 'ioredis';
+import { describeError } from '../utils/error-description.util';
 import { RedisKeyManager, RedisPrefix } from '../utils/redis-key.util';
+import { LoggerService } from './logger.service';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
     private redisClient: Redis;
     private redisUrl!: string;
-    private readonly logger = new Logger(RedisService.name);
-
-    public constructor(private readonly configService: ConfigService) {}
+    public constructor(
+        private readonly configService: ConfigService,
+        private readonly logger: LoggerService,
+    ) {}
 
     public get client(): Redis {
         return this.redisClient;
@@ -29,15 +32,15 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         });
 
         this.redisClient.on('connect', () => {
-            this.logger.log('Redis client connected');
+            this.logger.info('Redis client connected');
         });
 
         this.redisClient.on('error', (error: Error) => {
-            this.logger.error(`Redis client error: ${error.message}`, error.stack);
+            this.logger.error(`Redis client error: ${describeError(error)}`);
         });
 
         this.redisClient.on('ready', () => {
-            this.logger.log('Redis client ready');
+            this.logger.info('Redis client ready');
         });
 
         this.redisClient.on('close', () => {
@@ -45,7 +48,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
         });
 
         this.redisClient.on('reconnecting', () => {
-            this.logger.log('Redis client reconnecting...');
+            this.logger.info('Redis client reconnecting...');
         });
 
         if (!this.redisClient.status || this.redisClient.status === 'end') {
@@ -56,7 +59,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     public async onModuleDestroy(): Promise<void> {
         if (this.redisClient) {
             await this.redisClient.quit();
-            this.logger.log('Redis client disconnected');
+            this.logger.info('Redis client disconnected');
         }
     }
 

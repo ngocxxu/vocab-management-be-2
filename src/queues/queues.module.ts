@@ -9,6 +9,7 @@ import { JobFailureService } from './dlq/job-failure.service';
 import { QueueFailureListener } from './dlq/queue-failure.listener';
 import { AiChatProducer } from './producers/ai-chat.producer';
 import { AudioEvaluationProducer } from './producers/audio-evaluation.producer';
+import { DialogueGenerationProducer } from './producers/dialogue-generation.producer';
 import { EmailReminderProducer } from './producers/email-reminder.producer';
 import { FillInBlankChoiceGenerationProducer } from './producers/fill-in-blank-choice-generation.producer';
 import { FillInBlankEvaluationProducer } from './producers/fill-in-blank-evaluation.producer';
@@ -49,6 +50,7 @@ const producers = [
     MultipleChoiceGenerationProducer,
     FillInBlankChoiceGenerationProducer,
     FillInBlankEvaluationProducer,
+    DialogueGenerationProducer,
     VocabTranslationProducer,
     EmailReminderProducer,
     NotificationProducer,

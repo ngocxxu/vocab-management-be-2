@@ -1,4 +1,4 @@
-import { AiProviderFactory } from '@/domains/ai/providers/ai-provider.factory';
+import { AiTaskRunner } from '@/domains/ai/services/ai-task-runner.service';
 import { classifyAiJobFailure } from '@/domains/ai/utils/ai-job.util';
 import { LoggerService } from '@/shared';
 import { Test } from '@nestjs/testing';
@@ -8,8 +8,16 @@ import { AiLanguageNameService } from './ai-language-name.service';
 // Built through Nest DI, so the spec does not depend on the order of the constructor arguments.
 class FakeGeminiProvider {
     public generateContent = jest.fn();
-    public getModelName = jest.fn().mockResolvedValue('test-model');
+    public modelName = 'test-model';
 }
+
+// Stands in for AiTaskRunner: runs the call on the fake provider and reports the model name the runner would read.
+const runnerFor = (provider: FakeGeminiProvider) => ({
+    run: async (_task: unknown, _userId: unknown, _call: unknown, invoke: (target: unknown) => Promise<unknown>) => {
+        const result = await invoke({ provider, options: {}, model: provider.modelName });
+        return result;
+    },
+});
 
 const replyWith = (items: unknown[]): string => JSON.stringify({ items });
 
@@ -49,7 +57,7 @@ describe('AiFillInBlankGradingService reply handling (#18)', () => {
             providers: [
                 AiFillInBlankGradingService,
                 { provide: LoggerService, useValue: logger },
-                { provide: AiProviderFactory, useValue: { getProvider: jest.fn().mockResolvedValue(provider) } },
+                { provide: AiTaskRunner, useValue: runnerFor(provider) },
                 { provide: AiLanguageNameService, useValue: { getLanguageName: jest.fn().mockResolvedValue('Korean') } },
             ],
         }).compile();
@@ -142,10 +150,10 @@ describe('AiFillInBlankGradingService reply handling (#18)', () => {
         expect(logged).not.toContain('Source language');
     });
 
-    it('still returns the grades when the model name cannot be read, and logs model=unknown', async () => {
+    it('logs model=unknown when the runner reports no model name, and still returns the grades', async () => {
         // Arrange
         provider.generateContent.mockResolvedValue(replyWith([{ answerIndex: 0, difference: 'none', isCorrect: true, explanation: 'Good.' }]));
-        provider.getModelName.mockRejectedValue(new Error('config unavailable'));
+        provider.modelName = 'unknown';
 
         // Act
         const results = await service.evaluateAllFillInBlankAnswers([koreanItem('a')], 'u1', 'en', { jobId: 'job-42', attempt: 1 });

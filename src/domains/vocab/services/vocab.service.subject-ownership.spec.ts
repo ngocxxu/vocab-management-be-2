@@ -22,7 +22,7 @@ describe('VocabService.update with text target subjects', () => {
             clearListCaches: jest.fn().mockResolvedValue(undefined),
         };
         subjectService = { findByIds: jest.fn().mockResolvedValue([]) };
-        service = new VocabService(repository as never, subjectService as never, unused, unused, unused, unused, unused, unused, unused, unused);
+        service = new VocabService(repository as never, subjectService as never, unused, unused, unused, unused, unused, unused, unused, unused, unused);
         jest.spyOn(service as never, 'buildResponse' as never).mockResolvedValue({ id: 'v1' } as never);
     });
 

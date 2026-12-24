@@ -127,6 +127,31 @@ export class ConfigRepository extends BaseRepository {
         });
     }
 
+    /**
+     * Compare-and-set on a system config. With `expected` set, one conditional UPDATE writes only while the stored JSON still equals
+     * it. With `expected` null, an INSERT writes only when no row exists yet. False means another writer won the race.
+     */
+    public async compareAndSetSystemConfig(key: string, expected: Prisma.InputJsonValue | null, next: Prisma.InputJsonValue): Promise<boolean> {
+        if (expected === null) {
+            try {
+                await this.createSystemConfig(key, next);
+                return true;
+            } catch (error) {
+                if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+                    return false;
+                }
+                throw error;
+            }
+        }
+
+        const { count } = await this.prisma.config.updateMany({
+            where: { scope: ConfigScope.SYSTEM, userId: null, key, isActive: true, value: { equals: expected } },
+            data: { value: next },
+        });
+
+        return count === 1;
+    }
+
     public async upsertUserConfig(userId: string, key: string, value: Prisma.InputJsonValue): Promise<Config> {
         return this.prisma.config.upsert({
             where: {

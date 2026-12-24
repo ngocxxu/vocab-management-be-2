@@ -8,12 +8,14 @@ import { EventsModule } from '../platform/events';
 import { ReminderModule } from '../reminder';
 import { VocabModule } from '../vocab';
 import { VocabTrainerModule } from '../vocab-trainer';
+import { AiCallModule } from './ai-call.module';
+import { EMBEDDING_MODELS } from './constants';
 import { AiModelCatalogController } from './controllers';
 import { AudioEvaluationProcessor } from './processors/audio-evaluation.processor';
+import { DialogueGenerationProcessor } from './processors/dialogue-generation.processor';
 import { FillInBlankChoiceGenerationProcessor } from './processors/fill-in-blank-choice-generation.processor';
 import { FillInBlankEvaluationProcessor } from './processors/fill-in-blank-evaluation.processor';
 import { MultipleChoiceGenerationProcessor } from './processors/multiple-choice-generation.processor';
-import { AiProviderFactory } from './providers/ai-provider.factory';
 import { CloudflareProvider } from './providers/cloudflare.provider';
 import { EmbeddingProvider } from './providers/embedding.provider';
 import { GeminiProvider } from './providers/gemini.provider';
@@ -31,11 +33,13 @@ import { AiQueueService } from './services/ai-queue.service';
 import { AiTranslationEvaluationService } from './services/ai-translation-evaluation.service';
 import { AiTranslationService } from './services/ai-translation.service';
 import { AiService } from './services/ai.service';
+import { EMBEDDING_MODEL_REGISTRY, EmbeddingModelStateService } from './services/embedding-model-state.service';
 import { GradingNotificationService } from './services/grading-notification.service';
 import { VocabTrainerJobLockService } from './services/vocab-trainer-job-lock.service';
 
 @Module({
     imports: [
+        AiCallModule,
         ConfigModule,
         EventsModule,
         LanguageModule,
@@ -56,7 +60,8 @@ import { VocabTrainerJobLockService } from './services/vocab-trainer-job-lock.se
         OmniRouteProvider,
         CloudflareProvider,
         EmbeddingProvider,
-        AiProviderFactory,
+        { provide: EMBEDDING_MODEL_REGISTRY, useValue: EMBEDDING_MODELS },
+        EmbeddingModelStateService,
         AiLanguageNameService,
         AiTranslationService,
         AiFillInBlankGradingService,
@@ -70,9 +75,10 @@ import { VocabTrainerJobLockService } from './services/vocab-trainer-job-lock.se
         AiService,
         AudioEvaluationProcessor,
         MultipleChoiceGenerationProcessor,
+        DialogueGenerationProcessor,
         FillInBlankChoiceGenerationProcessor,
         FillInBlankEvaluationProcessor,
     ],
-    exports: [AiService, AiProviderFactory, EmbeddingProvider],
+    exports: [AiService, AiCallModule, EmbeddingProvider, EmbeddingModelStateService],
 })
 export class AiModule {}

@@ -1,4 +1,6 @@
+import { type EmbeddingModelSpec, embeddingSpecId } from '@/domains/ai/constants';
 import { EmbeddingProvider } from '@/domains/ai/providers/embedding.provider';
+import { EmbeddingModelStateService } from '@/domains/ai/services/embedding-model-state.service';
 import { LanguageFolderRepository } from '@/domains/catalog/language-folder/repositories';
 import { SubjectService } from '@/domains/catalog/subject/services/subject.service';
 import { normalizeSubjectName } from '@/domains/catalog/subject/utils';
@@ -73,6 +75,7 @@ export class VocabService {
         private readonly qdrantService: QdrantService,
         private readonly redisService: RedisService,
         private readonly languageFolderRepository: LanguageFolderRepository,
+        private readonly embeddingModels: EmbeddingModelStateService,
     ) {}
 
     /**
@@ -88,11 +91,12 @@ export class VocabService {
      */
     public async searchSemantic(query: string, userId: string, limit: number, languageFolderId?: string): Promise<VocabDto[]> {
         try {
-            const queryVector = await this.getQueryVector(query);
+            const { serving } = await this.embeddingModels.getState();
+            const queryVector = await this.getQueryVector(query, serving);
 
             // Over-fetch: hits whose vocab has since been deleted are filtered out
             // below, and asking for exactly `limit` would silently return fewer.
-            const hits = await this.qdrantService.search(queryVector, userId, limit * SEMANTIC_OVERFETCH_FACTOR, languageFolderId);
+            const hits = await this.qdrantService.search(serving, queryVector, userId, limit * SEMANTIC_OVERFETCH_FACTOR, languageFolderId);
 
             if (hits.length === 0) {
                 return [];
@@ -129,8 +133,9 @@ export class VocabService {
      */
     public async searchSemanticGrouped(query: string, userId: string, groupCount: number, groupSize: number): Promise<VocabSearchGroupDto[]> {
         try {
-            const queryVector = await this.getQueryVector(query);
-            const groups = await this.qdrantService.searchGrouped(queryVector, userId, groupCount, groupSize);
+            const { serving } = await this.embeddingModels.getState();
+            const queryVector = await this.getQueryVector(query, serving);
+            const groups = await this.qdrantService.searchGrouped(serving, queryVector, userId, groupCount, groupSize);
 
             if (groups.length === 0) {
                 return [];
@@ -893,16 +898,16 @@ export class VocabService {
     /**
      * A query vector is a pure function of (query text, model, dimensions) — it
      * does not depend on vocab data, so adding or deleting vocabs can never make
-     * a cached entry wrong. Only changing the model or dimensions invalidates it,
-     * and that already forces a full re-embed.
+     * a cached entry wrong. The cache key includes the model's spec id, so after
+     * a switch the new serving model never reads a vector from the old one.
      *
      * Stored as base64 Float32Array (~3KB) rather than JSON (~15KB): Gemini
      * returns float32 anyway, so JSON spends ~17 significant digits on values
      * carrying ~7, and this Redis is capped at 64Mi shared with BullMQ and the
      * vocab cache.
      */
-    private async getQueryVector(query: string): Promise<number[]> {
-        const cacheKey = `embed:${createHash('sha256').update(query.normalize('NFC')).digest('hex')}`;
+    private async getQueryVector(query: string, spec: EmbeddingModelSpec): Promise<number[]> {
+        const cacheKey = `embed:${embeddingSpecId(spec)}:${createHash('sha256').update(query.normalize('NFC')).digest('hex')}`;
 
         const cached = await this.redisService.get(RedisPrefix.CACHE, cacheKey);
         if (cached) {
@@ -910,7 +915,7 @@ export class VocabService {
             return Array.from(new Float32Array(buffer.buffer, buffer.byteOffset, buffer.byteLength / Float32Array.BYTES_PER_ELEMENT));
         }
 
-        const vector = await this.embeddingProvider.embed(query, 'RETRIEVAL_QUERY');
+        const vector = await this.embeddingProvider.embed(query, 'RETRIEVAL_QUERY', spec);
         const encoded = Buffer.from(new Float32Array(vector).buffer).toString('base64');
         await this.redisService.set(RedisPrefix.CACHE, cacheKey, encoded, QUERY_VECTOR_CACHE_TTL_SECONDS);
 

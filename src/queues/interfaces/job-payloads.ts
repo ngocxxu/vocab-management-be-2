@@ -32,6 +32,15 @@ export interface MultipleChoiceGenerationJobData extends VocabTrainerJobMetadata
     userId: string;
 }
 
+export interface DialogueGenerationJobData extends VocabTrainerJobMetadata {
+    vocabTrainerId: string;
+    targetLanguageWords: string[];
+    sourceLanguageWords: string[];
+    targetLanguageCode: string;
+    sourceLanguageCode: string;
+    userId: string;
+}
+
 export interface FillInBlankChoiceGenerationJobData extends VocabTrainerJobMetadata {
     vocabTrainerId: string;
     vocabList: VocabWithTextTargets[];

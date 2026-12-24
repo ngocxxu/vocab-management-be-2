@@ -1,6 +1,6 @@
 import { WsAuthService } from '@/auth';
 import { getWsCorsOptions } from '@/shared';
-import { Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
 import { WebSocketGateway, WebSocketServer, SubscribeMessage, OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, MessageBody, ConnectedSocket } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 
@@ -12,14 +12,15 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     @WebSocketServer()
     public server!: Server;
 
-    private readonly logger = new Logger('ChatGateway');
-
-    public constructor(private readonly wsAuthService: WsAuthService) {}
+    public constructor(
+        private readonly wsAuthService: WsAuthService,
+        private readonly logger: LoggerService,
+    ) {}
 
     @SubscribeMessage('join-room')
     public handleJoinRoom(@MessageBody() data: { room: string }, @ConnectedSocket() client: Socket): void {
         void client.join(data.room);
-        this.logger.log(`Client ${client.id} joined room: ${data.room}`);
+        this.logger.info(`Client ${client.id} joined room: ${data.room}`);
 
         client.emit('joined-room', { room: data.room });
         client.to(data.room).emit('user-joined', {
@@ -39,18 +40,18 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
         };
 
         this.server.to(data.room).emit('new-message', messageData);
-        this.logger.log(`Message sent to room ${data.room}: ${data.message}`);
+        this.logger.info(`Message sent to room ${data.room}`);
     }
 
     public afterInit(): void {
-        this.logger.log('Chat Gateway initialized');
+        this.logger.info('Chat Gateway initialized');
     }
 
     public async handleConnection(client: Socket): Promise<void> {
         try {
             const authUser = await this.wsAuthService.authenticateSocket(client);
             client.data = { userId: authUser.id } as Record<string, unknown>;
-            this.logger.log(`Chat client connected: ${client.id} userId=${authUser.id}`);
+            this.logger.info(`Chat client connected: ${client.id} userId=${authUser.id}`);
             client.emit('connected', { message: 'Connected to chat', clientId: client.id });
         } catch {
             client.emit('auth_error', { message: 'Authentication failed', code: 'AUTH_FAILED' });
@@ -59,7 +60,7 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
     }
 
     public handleDisconnect(client: Socket): void {
-        this.logger.log(`Chat client disconnected: ${client.id}`);
+        this.logger.info(`Chat client disconnected: ${client.id}`);
     }
 
     public sendToRoom(room: string, message: string, data?: unknown): void {
@@ -68,6 +69,6 @@ export class ChatGateway implements OnGatewayInit, OnGatewayConnection, OnGatewa
             data,
             timestamp: new Date().toISOString(),
         });
-        this.logger.log(`Server message sent to room ${room}: ${message}`);
+        this.logger.info(`Server message sent to room ${room}`);
     }
 }

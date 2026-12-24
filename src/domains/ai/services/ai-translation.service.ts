@@ -1,11 +1,14 @@
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
 import { AppLocale, DEFAULT_APP_LOCALE, LOCALE_LANGUAGE_NAMES } from '@/shared/utils/locale.util';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { WordTypeRepository } from '../../catalog/word-type/repositories';
-import { AiProviderFactory } from '../providers/ai-provider.factory';
+import { AI_TASK } from '../constants/ai-task.constant';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
 import { TranslateVocabParams } from '../utils/ai-service-types.util';
 import { WordTypeRecord } from '../utils/ai-text-types.util';
 import { AI_CONFIG } from '../utils/const.util';
+import { AiTaskRunner } from './ai-task-runner.service';
 
 export type TranslatedTextTargetResult = {
     textTarget: string;
@@ -19,11 +22,10 @@ export type TranslatedTextTargetResult = {
 
 @Injectable()
 export class AiTranslationService {
-    private readonly logger = new Logger(AiTranslationService.name);
-
     public constructor(
-        private readonly providerFactory: AiProviderFactory,
+        private readonly aiTaskRunner: AiTaskRunner,
         private readonly wordTypeRepository: WordTypeRepository,
+        private readonly logger: LoggerService,
     ) {}
 
     public async translateVocab(params: TranslateVocabParams): Promise<TranslatedTextTargetResult> {
@@ -33,8 +35,9 @@ export class AiTranslationService {
             const wordTypes = (await this.wordTypeRepository.findAll()) as WordTypeRecord[];
             const prompt = this.buildTranslationPrompt({ locale, textSource, sourceLanguageCode, targetLanguageCode, wordTypes });
 
-            const provider = await this.providerFactory.getProvider(userId);
-            const text = await provider.generateContent(prompt, userId, { json: true });
+            const text = await this.aiTaskRunner.run(AI_TASK.VOCAB_TRANSLATION, userId, {}, async ({ provider, options }) =>
+                provider.generateContent(prompt, userId, { json: true, ...options }),
+            );
 
             const parsedResponse = parseJsonOrThrow<TranslatedTextTargetResult>(text);
 
@@ -46,10 +49,10 @@ export class AiTranslationService {
                 subjectIds: subjectIds || [],
             };
         } catch (error) {
-            this.logger.error(`Error translating vocab "${textSource}" (attempt ${retryCount + 1}):`, error);
+            this.logger.error(`Error translating vocab (attempt ${retryCount + 1}): ${describeError(error)}`);
 
             if (retryCount < AI_CONFIG.maxRetries) {
-                this.logger.warn(`Retrying translation for "${textSource}"...`);
+                this.logger.warn('Retrying translation...');
                 await this.delay(AI_CONFIG.retryDelayMs * (retryCount + 1));
                 return this.translateVocab({ ...params, retryCount: retryCount + 1 });
             }

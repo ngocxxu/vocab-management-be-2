@@ -1,5 +1,6 @@
 import { buildHttpErrorBody } from '@/common/http/error-response.util';
 import { WinstonLogger } from '@/common/logger/winston.logger';
+import { toPathWithoutQuery } from '@/shared/utils/sentry.util';
 import { ArgumentsHost, Catch, ExceptionFilter, HttpStatus } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { Request, Response } from 'express';
@@ -20,7 +21,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
         const meta: Record<string, unknown> = {
             statusCode,
             method: request.method,
-            path: request.originalUrl,
+            path: toPathWithoutQuery(request.originalUrl),
             requestId: request.requestId,
             prismaCode,
         };

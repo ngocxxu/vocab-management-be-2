@@ -1,18 +1,19 @@
 import { BaseRepository } from '@/database';
 import { PrismaService } from '@/shared';
+import { LoggerService } from '@/shared/services/logger.service';
 import { RedisService } from '@/shared/services/redis.service';
+import { describeError } from '@/shared/utils/error-description.util';
 import { RedisPrefix } from '@/shared/utils/redis-key.util';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma, Subject } from '@prisma/client';
 import { SubjectInUseException } from '../exceptions';
 
 @Injectable()
 export class SubjectRepository extends BaseRepository {
-    private readonly logger = new Logger(SubjectRepository.name);
-
     public constructor(
         prismaService: PrismaService,
         private readonly redisService: RedisService,
+        private readonly logger: LoggerService,
     ) {
         super(prismaService);
     }
@@ -249,7 +250,7 @@ export class SubjectRepository extends BaseRepository {
                 await this.redisService.del(RedisPrefix.SUBJECT, `id:${subject.id}`);
             }
         } catch (error) {
-            this.logger.warn(`Failed to clear subject cache: ${error}`);
+            this.logger.warn(`Failed to clear subject cache: ${describeError(error)}`);
         }
     }
 

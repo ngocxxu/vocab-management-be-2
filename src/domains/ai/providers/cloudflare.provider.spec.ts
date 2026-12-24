@@ -1,5 +1,6 @@
 import type { ChatParams } from './ai-provider.interface';
 import type { ConfigService } from '@/domains/platform/config/services';
+import type { LoggerService } from '@/shared/services/logger.service';
 import axios from 'axios';
 import { CloudflareProvider } from './cloudflare.provider';
 
@@ -29,12 +30,13 @@ function mockCloudflareResult(result: Record<string, unknown>): void {
 describe('CloudflareProvider', () => {
     let provider: CloudflareProvider;
     const configService = { getConfig: jest.fn().mockResolvedValue(SEA_LION_MODEL) };
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as LoggerService;
 
     beforeEach(() => {
         jest.clearAllMocks();
         process.env.CLOUDFLARE_AI_API_KEY = 'test-key';
         process.env.CLOUDFLARE_ACCOUNT_ID = 'test-account';
-        provider = new CloudflareProvider(configService as unknown as ConfigService);
+        provider = new CloudflareProvider(configService as unknown as ConfigService, logger);
     });
 
     describe('generateContent', () => {

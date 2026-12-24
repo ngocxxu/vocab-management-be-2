@@ -42,7 +42,10 @@ export class FillInBlankChoiceGenerationProcessor {
 
             this.notificationGateway.emitFillInBlankChoiceGenerationProgress(userId, jobId, 'generating');
 
-            const questions = await withAiCallTimeout(this.aiService.generateFillInBlankChoiceQuestions(vocabList, userId), 'Fill-in-blank choice generation');
+            const questions = await withAiCallTimeout(
+                async (call) => this.aiService.generateFillInBlankChoiceQuestions(vocabList, userId, call),
+                'Fill-in-blank choice generation',
+            );
 
             await this.vocabTrainerRepository.updateVocabTrainerFields(vocabTrainerId, {
                 questionAnswers: questions.map((question) => ({

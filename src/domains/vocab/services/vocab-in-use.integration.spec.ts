@@ -33,7 +33,7 @@ describeWithDb('vocab and folder delete while a word is in a trainer (real Postg
 
     beforeAll(async () => {
         prisma = new PrismaService({ datasources: { db: { url: databaseUrl } } });
-        vocabService = new VocabService(new VocabRepository(prisma, redis), unused, unused, unused, unused, unused, unused, unused, redis, unused);
+        vocabService = new VocabService(new VocabRepository(prisma, redis), unused, unused, unused, unused, unused, unused, unused, redis, unused, unused);
         folderService = new LanguageFolderService(new LanguageFolderRepository(prisma, redis), unused);
         await prisma.$connect();
     });

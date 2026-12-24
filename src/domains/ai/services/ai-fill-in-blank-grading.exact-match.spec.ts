@@ -1,8 +1,16 @@
 import { AiFillInBlankGradingService } from './ai-fill-in-blank-grading.service';
 
+// Stands in for AiTaskRunner: runs the call on the given provider, with no task override.
+const runnerFor = (provider: object) => ({
+    run: async (_task: unknown, _userId: unknown, _call: unknown, invoke: (target: unknown) => Promise<unknown>) => {
+        const result = await invoke({ provider, options: {}, model: 'test-model' });
+        return result;
+    },
+});
+
 describe('AiFillInBlankGradingService exact match (th/ko)', () => {
     const generateContent = jest.fn();
-    const providerFactory = { getProvider: jest.fn().mockResolvedValue({ generateContent }) };
+    const aiTaskRunner = runnerFor({ generateContent });
     const languageNameService = { getLanguageName: jest.fn().mockResolvedValue('Thai') };
     const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 
@@ -10,8 +18,7 @@ describe('AiFillInBlankGradingService exact match (th/ko)', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        providerFactory.getProvider.mockResolvedValue({ generateContent });
-        service = new AiFillInBlankGradingService(logger as never, providerFactory as never, languageNameService as never);
+        service = new AiFillInBlankGradingService(logger as never, aiTaskRunner as never, languageNameService as never);
     });
 
     const thaiVocab = (textTarget: string) => ({

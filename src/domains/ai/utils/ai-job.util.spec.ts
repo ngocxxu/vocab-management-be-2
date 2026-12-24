@@ -1,4 +1,4 @@
-import { AiCallTimeoutError, classifyAiJobFailure, StaleAiJobError, withAiCallTimeout } from './ai-job.util';
+import { AiCallTimeoutError, classifyAiJobFailure, remainingJobBudgetMs, StaleAiJobError, withAiCallTimeout } from './ai-job.util';
 
 describe('ai-job.util', () => {
     describe('withAiCallTimeout', () => {
@@ -8,7 +8,7 @@ describe('ai-job.util', () => {
 
         test('returns the value when the call settles in time', async () => {
             // Act
-            const result = await withAiCallTimeout(Promise.resolve('ok'), 'call', 50);
+            const result = await withAiCallTimeout(jest.fn().mockResolvedValue('ok'), 'call', 50);
 
             // Assert
             expect(result).toBe('ok');
@@ -20,7 +20,7 @@ describe('ai-job.util', () => {
             const hung = new Promise<string>(() => undefined);
 
             // Act
-            const pending = withAiCallTimeout(hung, 'Gemini call', 1000);
+            const pending = withAiCallTimeout(jest.fn().mockReturnValue(hung), 'Gemini call', 1000);
             const assertion = expect(pending).rejects.toBeInstanceOf(AiCallTimeoutError);
             await jest.advanceTimersByTimeAsync(1000);
 
@@ -30,7 +30,35 @@ describe('ai-job.util', () => {
 
         test('propagates the original error when the call fails first', async () => {
             // Act + Assert
-            await expect(withAiCallTimeout(Promise.reject(new Error('boom')), 'call', 50)).rejects.toThrow('boom');
+            await expect(withAiCallTimeout(jest.fn().mockRejectedValue(new Error('boom')), 'call', 50)).rejects.toThrow('boom');
+        });
+
+        test('aborts the signal it gives the call when the deadline passes, so the HTTP request is cancelled', async () => {
+            // Arrange
+            jest.useFakeTimers();
+            const hung = new Promise<string>(() => undefined);
+            const run = jest.fn().mockReturnValue(hung);
+
+            // Act
+            const pending = withAiCallTimeout(run, 'Gemini call', 1000);
+            const assertion = expect(pending).rejects.toBeInstanceOf(AiCallTimeoutError);
+            await jest.advanceTimersByTimeAsync(1000);
+
+            // Assert
+            await assertion;
+            const { signal } = run.mock.calls[0][0] as { signal: AbortSignal };
+            expect(signal.aborted).toBe(true);
+            expect(signal.reason).toBeInstanceOf(AiCallTimeoutError);
+        });
+    });
+
+    describe('remainingJobBudgetMs', () => {
+        test('is the job budget minus the time already spent', () => {
+            expect(remainingJobBudgetMs(1000, 140_000, 31_000)).toBe(110_000);
+        });
+
+        test('never goes below zero', () => {
+            expect(remainingJobBudgetMs(0, 1000, 5000)).toBe(0);
         });
     });
 

@@ -8,6 +8,7 @@ export enum EReminderType {
     MULTIPLE_CHOICE_GENERATION = 'multiple-choice-generation',
     FILL_IN_BLANK_CHOICE_GENERATION = 'fill-in-blank-choice-generation',
     FILL_IN_BLANK_EVALUATION = 'fill-in-blank-evaluation',
+    DIALOGUE_GENERATION = 'dialogue-generation',
     VOCAB_TRANSLATION = 'vocab-translation',
     SUBJECT_GENERATE = 'subject-generate',
     VOCAB_GENERATE_TEXT_TARGET = 'vocab-generate-text-target',

@@ -62,7 +62,7 @@ describeWithDb('Fill-in-blank question text is stored for display only (#17, rea
 
         const lock = new VocabTrainerJobLockService({ client: redis } as never, logger as never);
         producer = { evaluateAnswers: jest.fn() };
-        const aiQueue = new AiQueueService(unused, unused, unused, producer as never, lock);
+        const aiQueue = new AiQueueService(unused, unused, unused, producer as never, lock, unused);
         trainerRepository = new VocabTrainerRepository(prisma);
         const reminderSchedules = new ReminderScheduleRepository(prisma);
         const reminderAfterExam = new VocabTrainerReminderAfterExamService();

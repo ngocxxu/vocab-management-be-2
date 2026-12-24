@@ -84,17 +84,19 @@ export class FillInBlankEvaluationProcessor {
             this.notificationGateway.emitFillInBlankEvaluationProgress(userId, jobId, 'evaluating');
 
             const evaluationResults = await withAiCallTimeout(
-                this.aiService.evaluateAllFillInBlankAnswers(
-                    evaluations.map((evaluation) => ({
-                        vocab: evaluation.vocab,
-                        userAnswer: evaluation.userAnswer,
-                        systemAnswer: evaluation.systemAnswer,
-                        questionType: evaluation.questionType,
-                    })),
-                    userId,
-                    job.data.locale,
-                    { jobId, attempt: attemptNumber },
-                ),
+                async (call) =>
+                    this.aiService.evaluateAllFillInBlankAnswers(
+                        evaluations.map((evaluation) => ({
+                            vocab: evaluation.vocab,
+                            userAnswer: evaluation.userAnswer,
+                            systemAnswer: evaluation.systemAnswer,
+                            questionType: evaluation.questionType,
+                        })),
+                        userId,
+                        job.data.locale,
+                        { jobId, attempt: attemptNumber },
+                        call,
+                    ),
                 'Fill-in-blank evaluation',
             );
             // A submitted answer with no result fails this attempt (retryable). Nothing is written from a guessed grade.

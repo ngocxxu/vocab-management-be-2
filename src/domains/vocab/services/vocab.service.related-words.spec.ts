@@ -51,7 +51,7 @@ describe('VocabService related-word link rule', () => {
             upgradeFreeTextToLinkedInTransaction: jest.fn().mockResolvedValue([]),
             clearCacheByVocabIds: jest.fn().mockResolvedValue(undefined),
         };
-        service = new VocabService(vocabRepository as never, unused, unused, unused, unused, relatedWordRepository as never, unused, unused, unused, unused);
+        service = new VocabService(vocabRepository as never, unused, unused, unused, unused, relatedWordRepository as never, unused, unused, unused, unused, unused);
         jest.spyOn(service as never, 'buildResponse' as never).mockResolvedValue({ id: 'v1' } as never);
     });
 

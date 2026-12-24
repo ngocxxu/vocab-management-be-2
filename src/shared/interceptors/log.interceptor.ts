@@ -5,6 +5,7 @@ import { Observable, throwError } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 
 import { LoggerService } from '../services/logger.service';
+import { toPathWithoutQuery } from '../utils/sentry.util';
 
 // Inclusive 4xx range. Plain numbers rather than HttpStatus members so the
 // comparison against a widened `number` status stays enum-safe.
@@ -56,7 +57,7 @@ export class LogInterceptor implements NestInterceptor {
     }
 
     private getUrl(request: Request): string {
-        return `${request.protocol}://${request.hostname}${request.originalUrl}`;
+        return `${request.protocol}://${request.hostname}${toPathWithoutQuery(request.originalUrl)}`;
     }
 
     private isClientError(status: number | string): boolean {

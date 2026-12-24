@@ -16,20 +16,28 @@ const validItem = {
 
 const wrongItem = { ...validItem, correctAnswer: 'lamp' };
 
+// Stands in for AiTaskRunner: runs the call on the given provider, with no task override.
+const runnerFor = (provider: object) => ({
+    run: async (_task: unknown, _userId: unknown, _call: unknown, invoke: (target: unknown) => Promise<unknown>) => {
+        const result = await invoke({ provider, options: {}, model: 'test-model' });
+        return result;
+    },
+});
+
 function buildDependencies(replyText: string) {
     const generateContent = jest.fn().mockResolvedValue(replyText);
-    const providerFactory = { getProvider: jest.fn().mockResolvedValue({ generateContent }) };
+    const aiTaskRunner = runnerFor({ generateContent });
     const languageNameService = { getLanguageName: jest.fn().mockResolvedValue('English') };
     const logger = { warn: jest.fn(), info: jest.fn(), error: jest.fn() };
 
-    return { generateContent, providerFactory, languageNameService, logger };
+    return { generateContent, aiTaskRunner, languageNameService, logger };
 }
 
 describe('AiFillInBlankChoiceService', () => {
     it('asks the provider for a JSON reply', async () => {
         // Arrange
-        const { generateContent, providerFactory, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [validItem] }));
-        const service = new AiFillInBlankChoiceService(providerFactory as never, languageNameService as never, logger as never);
+        const { generateContent, aiTaskRunner, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [validItem] }));
+        const service = new AiFillInBlankChoiceService(aiTaskRunner as never, languageNameService as never, logger as never);
 
         // Act
         await service.generateFillInBlankChoiceQuestions(vocabList);
@@ -40,8 +48,8 @@ describe('AiFillInBlankChoiceService', () => {
 
     it('keeps the usable question and logs the dropped one through the injected logger', async () => {
         // Arrange
-        const { providerFactory, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [validItem, wrongItem] }));
-        const service = new AiFillInBlankChoiceService(providerFactory as never, languageNameService as never, logger as never);
+        const { aiTaskRunner, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [validItem, wrongItem] }));
+        const service = new AiFillInBlankChoiceService(aiTaskRunner as never, languageNameService as never, logger as never);
 
         // Act
         const questions = await service.generateFillInBlankChoiceQuestions(vocabList);
@@ -53,8 +61,8 @@ describe('AiFillInBlankChoiceService', () => {
 
     it('fails with an error instead of returning an empty exam when no question is usable', async () => {
         // Arrange
-        const { providerFactory, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [wrongItem] }));
-        const service = new AiFillInBlankChoiceService(providerFactory as never, languageNameService as never, logger as never);
+        const { aiTaskRunner, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [wrongItem] }));
+        const service = new AiFillInBlankChoiceService(aiTaskRunner as never, languageNameService as never, logger as never);
 
         // Act & Assert
         await expect(service.generateFillInBlankChoiceQuestions(vocabList)).rejects.toBeInstanceOf(AiGenerationException);
@@ -64,8 +72,8 @@ describe('AiFillInBlankChoiceService', () => {
 describe('AiMultipleChoiceService', () => {
     it('asks the provider for a JSON reply', async () => {
         // Arrange
-        const { generateContent, providerFactory, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [{ ...validItem, type: 'textTarget' }] }));
-        const service = new AiMultipleChoiceService(providerFactory as never, languageNameService as never, logger as never);
+        const { generateContent, aiTaskRunner, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [{ ...validItem, type: 'textTarget' }] }));
+        const service = new AiMultipleChoiceService(aiTaskRunner as never, languageNameService as never, logger as never);
 
         // Act
         await service.generateMultipleChoiceQuestions(vocabList);
@@ -76,8 +84,8 @@ describe('AiMultipleChoiceService', () => {
 
     it('fails with an error instead of returning an empty exam when no question is usable', async () => {
         // Arrange
-        const { providerFactory, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [{ ...wrongItem, type: 'textTarget' }] }));
-        const service = new AiMultipleChoiceService(providerFactory as never, languageNameService as never, logger as never);
+        const { aiTaskRunner, languageNameService, logger } = buildDependencies(JSON.stringify({ items: [{ ...wrongItem, type: 'textTarget' }] }));
+        const service = new AiMultipleChoiceService(aiTaskRunner as never, languageNameService as never, logger as never);
 
         // Act & Assert
         await expect(service.generateMultipleChoiceQuestions(vocabList)).rejects.toBeInstanceOf(AiGenerationException);

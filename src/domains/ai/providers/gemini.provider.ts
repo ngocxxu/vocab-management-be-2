@@ -1,31 +1,33 @@
 import { ConfigService } from '@/domains/platform/config/services';
+import { LoggerService } from '@/shared/services/logger.service';
 import { externalBreakerOptions } from '@/shared/utils/circuit-breaker.util';
-import { Content, GenerativeModel, GoogleGenerativeAI, Part } from '@google/generative-ai';
-import { Injectable, Logger } from '@nestjs/common';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Content, GenerativeModel, GoogleGenerativeAI, Part, SingleRequestOptions } from '@google/generative-ai';
+import { Injectable } from '@nestjs/common';
 import CircuitBreaker from 'opossum';
+import { AI_CALL_LIMITS } from '../constants/ai-call.constant';
 import { readChatModel } from '../utils/chat-model.util';
 import { AI_CONFIG } from '../utils/const.util';
 import { GEMINI_JSON_GENERATION_CONFIG } from '../utils/json-mode.util';
 import { buildTranscriptionPrompt } from '../utils/transcription-prompt.util';
-import { ChatHistoryMessage, ChatParams, ChatResponse, GenerateContentOptions, IAiProvider } from './ai-provider.interface';
-
-/** Chat and transcription replies can take a long time, so the timeout is generous. */
-const GEMINI_CALL_TIMEOUT_MS = 90_000;
+import { AiCallOptions, ChatHistoryMessage, ChatParams, ChatResponse, GenerateContentOptions, IAiProvider, TranscribeOptions } from './ai-provider.interface';
 
 @Injectable()
 export class GeminiProvider implements IAiProvider {
-    private readonly logger = new Logger(GeminiProvider.name);
     private readonly genAI: GoogleGenerativeAI;
     /** Guards every model call: when Gemini is down, calls fail fast instead of hanging on the HTTP timeout. */
     private readonly breaker: CircuitBreaker<[() => Promise<unknown>], unknown>;
 
-    public constructor(private readonly configService: ConfigService) {
+    public constructor(
+        private readonly configService: ConfigService,
+        private readonly logger: LoggerService,
+    ) {
         const apiKey = process.env.GEMINI_API_KEY;
         if (!apiKey) {
             throw new Error('GEMINI_API_KEY environment variable is required');
         }
         this.genAI = new GoogleGenerativeAI(apiKey);
-        this.breaker = new CircuitBreaker<[() => Promise<unknown>], unknown>(async (call) => call(), externalBreakerOptions(GEMINI_CALL_TIMEOUT_MS));
+        this.breaker = new CircuitBreaker<[() => Promise<unknown>], unknown>(async (call) => call(), externalBreakerOptions(AI_CALL_LIMITS.BREAKER_TIMEOUT_MS));
     }
 
     /**
@@ -36,7 +38,8 @@ export class GeminiProvider implements IAiProvider {
         try {
             const hasAudio = !!(options?.audioBuffer && options?.audioMimeType);
             // JSON mode only for text requests; audio transcription keeps its plain reply
-            const model = await this.getModel(userId, hasAudio, options?.json === true && !hasAudio);
+            const modelName = options?.model ?? (hasAudio ? await this.getAudioModelName(userId) : await this.getModelName(userId));
+            const model = this.buildModel(modelName, options?.json === true && !hasAudio);
             const requestParts: (string | { inlineData: { data: string; mimeType: string } })[] = [prompt];
 
             // Validate and attach audio if present
@@ -51,8 +54,8 @@ export class GeminiProvider implements IAiProvider {
             }
 
             // Execute request (SDK usually handles single string or array of parts)
-            // The SDK's own timeout aborts the request too, so a timed-out call stops instead of running on.
-            const result = await this.callGuarded(async () => model.generateContent(requestParts, { timeout: GEMINI_CALL_TIMEOUT_MS }));
+            // The SDK aborts the request at its timeout or when the caller's signal fires, so a cancelled call stops.
+            const result = await this.callGuarded(async () => model.generateContent(requestParts, this.requestOptions(options)));
 
             if (!result.response) {
                 throw new Error('No response received from model');
@@ -61,7 +64,7 @@ export class GeminiProvider implements IAiProvider {
             return result.response.text();
         } catch (error) {
             // Centralized error handling/logging could go here
-            this.logger.error('Error generating content:', error);
+            this.logger.error(`Error generating content: ${describeError(error)}`);
             throw error;
         }
     }
@@ -70,7 +73,7 @@ export class GeminiProvider implements IAiProvider {
      * Wrapper function specifically for Audio Transcription.
      * Reuses generateContent to avoid logic duplication.
      */
-    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string): Promise<string> {
+    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string, options?: TranscribeOptions): Promise<string> {
         // Construct a specific prompt for transcription
         const prompt = buildTranscriptionPrompt(sourceLanguage);
 
@@ -78,6 +81,9 @@ export class GeminiProvider implements IAiProvider {
         const text = await this.generateContent(prompt, userId, {
             audioBuffer,
             audioMimeType: mimeType,
+            model: options?.model,
+            signal: options?.signal,
+            timeoutMs: options?.timeoutMs,
         });
 
         return text.trim();
@@ -101,7 +107,7 @@ export class GeminiProvider implements IAiProvider {
     }
 
     public async chat(params: ChatParams): Promise<ChatResponse> {
-        const modelName = (await this.getChatModelName()) || 'gemini-1.5-flash';
+        const modelName = params.model ?? ((await this.getChatModelName()) || 'gemini-1.5-flash');
         const functionDeclarations = params.tools.map((t) => ({
             name: t.name,
             description: t.description,
@@ -115,7 +121,7 @@ export class GeminiProvider implements IAiProvider {
         });
 
         const contents = this.buildGeminiContents(params.history);
-        const result = await this.callGuarded(async () => model.generateContent({ contents }, { timeout: GEMINI_CALL_TIMEOUT_MS }));
+        const result = await this.callGuarded(async () => model.generateContent({ contents }, this.requestOptions(params)));
         const response = result.response;
 
         const parts = response.candidates?.[0]?.content?.parts ?? [];
@@ -168,8 +174,12 @@ export class GeminiProvider implements IAiProvider {
         return this.breaker.fire(call) as Promise<T>;
     }
 
-    private async getModel(userId?: string, useAudioModel = false, jsonMode = false): Promise<GenerativeModel> {
-        const modelName = useAudioModel ? await this.getAudioModelName(userId) : await this.getModelName(userId);
+    /** SDK options for one call: its timeout, plus the caller's signal so a cancelled call stops. */
+    private requestOptions(call: AiCallOptions = {}): SingleRequestOptions {
+        return { timeout: call.timeoutMs ?? AI_CALL_LIMITS.DEFAULT_REQUEST_TIMEOUT_MS, signal: call.signal };
+    }
+
+    private buildModel(modelName: string, jsonMode: boolean): GenerativeModel {
         return this.genAI.getGenerativeModel({
             model: modelName,
             ...(jsonMode && { generationConfig: GEMINI_JSON_GENERATION_CONFIG }),

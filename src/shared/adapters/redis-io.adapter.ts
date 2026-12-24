@@ -1,9 +1,11 @@
-import { INestApplicationContext, Logger } from '@nestjs/common';
+import { INestApplicationContext } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { createAdapter } from '@socket.io/redis-adapter';
 import Redis from 'ioredis';
 import type { ServerOptions } from 'socket.io';
+import { LoggerService } from '../services/logger.service';
+import { describeError } from '../utils/error-description.util';
 
 /**
  * Socket.IO over Redis, so a room emit from any pod reaches the user wherever the socket lives. Bull processors run in the
@@ -12,11 +14,13 @@ import type { ServerOptions } from 'socket.io';
  * WebSocket only: the long-polling transport keeps its session in the memory of one pod and fails when requests alternate.
  */
 export class RedisIoAdapter extends IoAdapter {
-    private readonly logger = new Logger(RedisIoAdapter.name);
     private readonly clients: Redis[] = [];
     private adapterConstructor?: ReturnType<typeof createAdapter>;
 
-    public constructor(private readonly appContext: INestApplicationContext) {
+    public constructor(
+        private readonly appContext: INestApplicationContext,
+        private readonly logger: LoggerService,
+    ) {
         super(appContext);
     }
 
@@ -31,7 +35,7 @@ export class RedisIoAdapter extends IoAdapter {
 
         for (const client of [publisher, subscriber]) {
             client.on('error', (error: Error) => {
-                this.logger.error(`Socket.IO Redis adapter error: ${error.message}`, error.stack);
+                this.logger.error(`Socket.IO Redis adapter error: ${describeError(error)}`);
             });
             this.clients.push(client);
         }

@@ -2,7 +2,7 @@ import type { TranslatedTextTargetResult } from '../../../ai/services/ai-transla
 import type { GenerateSubjectsDto } from '../../../catalog/subject/dto';
 import { WsAuthService } from '@/auth';
 import { getWsCorsOptions } from '@/shared';
-import { Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
 import { WebSocketGateway, WebSocketServer, SubscribeMessage, OnGatewayInit, OnGatewayConnection, OnGatewayDisconnect, ConnectedSocket } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
 import { MultipleChoiceQuestion } from '../../../ai/utils/type.util';
@@ -15,9 +15,10 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
     @WebSocketServer()
     public server: Server;
 
-    private readonly logger = new Logger('NotificationGateway');
-
-    public constructor(private readonly wsAuthService: WsAuthService) {}
+    public constructor(
+        private readonly wsAuthService: WsAuthService,
+        private readonly logger: LoggerService,
+    ) {}
 
     @SubscribeMessage('join-user-room')
     public handleJoinUserRoom(@ConnectedSocket() client: Socket): void {
@@ -29,7 +30,7 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
     }
 
     public afterInit(server: Server): void {
-        this.logger.log('Notification Gateway initialized');
+        this.logger.info('Notification Gateway initialized');
 
         server.use((socket: Socket, next: (err?: Error) => void) => {
             this.wsAuthService
@@ -47,17 +48,17 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
 
     public handleConnection(client: Socket): void {
         const userId = (client.data as Record<string, unknown>).userId as string | undefined;
-        this.logger.log(`Notification client connected: ${client.id} userId=${userId ?? 'unknown'}`);
+        this.logger.info(`Notification client connected: ${client.id} userId=${userId ?? 'unknown'}`);
         client.emit('connected', { message: 'Connected to notifications', clientId: client.id });
     }
 
     public handleDisconnect(client: Socket): void {
-        this.logger.log(`Notification client disconnected: ${client.id}`);
+        this.logger.info(`Notification client disconnected: ${client.id}`);
     }
 
     public sendToAll(message: string, data?: unknown): void {
         this.server.emit('notification', { message, data, timestamp: new Date().toISOString() });
-        this.logger.log(`Sent notification to all: ${message}`);
+        this.logger.info('Sent notification to all');
     }
 
     public sendToUser(userId: string, message: string, data?: unknown): void {
@@ -66,12 +67,12 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
             data,
             timestamp: new Date().toISOString(),
         });
-        this.logger.log(`Sent notification to user ${userId}: ${message}`);
+        this.logger.info(`Sent notification to user ${userId}`);
     }
 
     public joinUserRoom(userId: string, client: Socket): void {
         void client.join(`user-${userId}`);
-        this.logger.log(`User ${userId} joined notification room`);
+        this.logger.info(`User ${userId} joined notification room`);
     }
 
     public emitAudioEvaluationProgress(
@@ -86,7 +87,7 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
             data,
             timestamp: new Date().toISOString(),
         });
-        this.logger.log(`Audio evaluation progress sent to user ${userId}: ${status}`);
+        this.logger.info(`Audio evaluation progress sent to user ${userId}: ${status}`);
     }
 
     public emitMultipleChoiceGenerationProgress(
@@ -101,7 +102,22 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
             data,
             timestamp: new Date().toISOString(),
         });
-        this.logger.log(`Multiple choice generation progress sent to user ${userId}: ${status}`);
+        this.logger.info(`Multiple choice generation progress sent to user ${userId}: ${status}`);
+    }
+
+    public emitDialogueGenerationProgress(
+        userId: string,
+        jobId: string,
+        status: 'generating' | 'completed' | 'failed',
+        data?: { dialogue?: Array<{ speaker: string; text: string }>; error?: string },
+    ): void {
+        this.server.to(`user-${userId}`).emit('dialogue-generation-progress', {
+            jobId,
+            status,
+            data,
+            timestamp: new Date().toISOString(),
+        });
+        this.logger.info(`Dialogue generation progress sent to user ${userId}: ${status}`);
     }
 
     public emitFillInBlankChoiceGenerationProgress(
@@ -116,7 +132,7 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
             data,
             timestamp: new Date().toISOString(),
         });
-        this.logger.log(`Fill-in-blank choice generation progress sent to user ${userId}: ${status}`);
+        this.logger.info(`Fill-in-blank choice generation progress sent to user ${userId}: ${status}`);
     }
 
     public emitSubjectGenerateResult(userId: string, jobId: string, textTarget: string, result: GenerateSubjectsDto): void {
@@ -126,7 +142,7 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
             result,
             timestamp: new Date().toISOString(),
         });
-        this.logger.log(`Subject generate result sent to user ${userId}`);
+        this.logger.info(`Subject generate result sent to user ${userId}`);
     }
 
     public emitVocabGenerateTextTargetResult(userId: string, jobId: string, textSource: string, result: TranslatedTextTargetResult): void {
@@ -136,7 +152,7 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
             result,
             timestamp: new Date().toISOString(),
         });
-        this.logger.log(`Vocab generate text target result sent to user ${userId}`);
+        this.logger.info(`Vocab generate text target result sent to user ${userId}`);
     }
 
     public emitFillInBlankEvaluationProgress(
@@ -160,6 +176,6 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
             data,
             timestamp: new Date().toISOString(),
         });
-        this.logger.log(`Fill-in-blank evaluation progress sent to user ${userId}: ${status}`);
+        this.logger.info(`Fill-in-blank evaluation progress sent to user ${userId}: ${status}`);
     }
 }
