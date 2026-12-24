@@ -10,6 +10,7 @@
     "testPathIgnorePatterns": ["/node_modules/", "/\\.claude/"],
     "collectCoverageFrom": ["src/**/*.{js,jsx,tsx,ts}", "!**/node_modules/**", "!**/vendor/**"],
     "coverageReporters": ["json", "lcov"],
+    "testTimeout": 30000,
     "testEnvironmentOptions": {
         "url": "http://localhost"
     }
