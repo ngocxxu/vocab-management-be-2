@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import type { LoggerService } from '@/shared/services/logger.service';
 import axios from 'axios';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider';
 
@@ -6,18 +6,18 @@ import { OpenAiCompatibleProvider } from './openai-compatible.provider';
 class TestProvider extends OpenAiCompatibleProvider {
     protected readonly apiKey = 'test-key';
     protected readonly chatUrl = 'https://provider.test/v1/chat/completions';
-    protected readonly logger = new Logger('TestProvider');
+    protected readonly logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as LoggerService;
 
     public async send(): Promise<unknown> {
-        return this.postGuarded(this.chatUrl, { messages: [] });
+        return this.postGuarded(this.chatUrl, { messages: [] }, {});
     }
 
-    protected async getModelName(): Promise<string> {
+    public async getChatModelName(): Promise<string> {
         const name = await Promise.resolve('test-model');
         return name;
     }
 
-    protected async getChatModelName(): Promise<string> {
+    protected async getModelName(): Promise<string> {
         const name = await Promise.resolve('test-model');
         return name;
     }

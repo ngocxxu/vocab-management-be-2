@@ -30,3 +30,4 @@ export * from './vocab-search-group.dto';
 export * from './quick-add-vocab.input';
 export * from './vocab-conflict-by-trainer.query';
 export * from './vocab-trainer-conflict.dto';
+export * from './update-embedding-model.input';

@@ -1,17 +1,18 @@
-import { IAiProvider } from '@/domains/ai/providers/ai-provider.interface';
+import { AI_TASK } from '@/domains/ai/constants/ai-task.constant';
+import type { AiCallOptions } from '@/domains/ai/providers/ai-provider.interface';
 import { AiCallTrace, requireAllGraded } from '@/domains/ai/utils/ai-job.util';
 import { LoggerService } from '@/shared';
 import { appMessage } from '@/shared/utils/app-messages.util';
 import { AppLocale, DEFAULT_APP_LOCALE, LOCALE_LANGUAGE_NAMES } from '@/shared/utils/locale.util';
 import { Injectable } from '@nestjs/common';
 import { VocabWithTextTargets } from '../../vocab-trainer/utils';
-import { AiProviderFactory } from '../providers/ai-provider.factory';
 import { unwrapItems } from '../utils/ai-items.util';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
 import { TextTargetRecord, VocabForTextTargets } from '../utils/ai-text-types.util';
 import { getExactMatchMeanings } from '../utils/exact-match-answer.util';
 import { isObviousTypo, normalizeForCompare } from '../utils/text-normalization.util';
 import { AiLanguageNameService } from './ai-language-name.service';
+import { AiTaskRunner } from './ai-task-runner.service';
 
 /** Removes anything that could close or open the <student_answer> wrapper from user input. */
 function stripAnswerTags(answer: string): string {
@@ -57,7 +58,7 @@ export class AiFillInBlankGradingService {
 
     public constructor(
         private readonly logger: LoggerService,
-        private readonly providerFactory: AiProviderFactory,
+        private readonly aiTaskRunner: AiTaskRunner,
         private readonly languageNameService: AiLanguageNameService,
     ) {}
 
@@ -71,6 +72,7 @@ export class AiFillInBlankGradingService {
         userId?: string,
         locale: AppLocale = DEFAULT_APP_LOCALE,
         trace?: AiCallTrace,
+        call: AiCallOptions = {},
     ): Promise<Array<{ isCorrect: boolean; explanation?: string }>> {
         if (evaluations.length === 0) return [];
 
@@ -213,8 +215,12 @@ Explanation must be in ${explanationLanguage}, short and encouraging. When the a
 
         // No try/catch here: the processor logs the one failure line and classifies the error. Errors pass through unchanged.
         const startedAt = Date.now();
-        const provider = await this.providerFactory.getProvider(userId);
-        const text = await provider.generateContent(prompt, userId, { json: true });
+        // The runner returns the model that answered, so the log below names the model of this call, not a second lookup.
+        const { text, model, providerName } = await this.aiTaskRunner.run(AI_TASK.FILL_IN_BLANK_GRADING, userId, call, async ({ provider, options, model: targetModel }) => ({
+            text: await provider.generateContent(prompt, userId, { json: true, ...options }),
+            model: targetModel,
+            providerName: provider.constructor.name,
+        }));
         const elapsedMs = Date.now() - startedAt;
         const batchResponse = unwrapItems(parseJsonOrThrow<unknown>(text), isGradingItem);
 
@@ -228,21 +234,11 @@ Explanation must be in ${explanationLanguage}, short and encouraging. When the a
         });
 
         const graded = requireAllGraded(results, evaluations.length);
-        const modelName = await this.readModelName(provider, userId);
         this.logger.info(
-            `Fill-in-blank AI call ok: jobId=${trace?.jobId ?? 'n/a'} attempt=${trace?.attempt ?? 'n/a'} provider=${provider.constructor.name} ` +
-                `model=${modelName} blanks=${llmEvaluations.length} promptChars=${prompt.length} elapsedMs=${elapsedMs}`,
+            `Fill-in-blank AI call ok: jobId=${trace?.jobId ?? 'n/a'} attempt=${trace?.attempt ?? 'n/a'} provider=${providerName} ` +
+                `model=${model} blanks=${llmEvaluations.length} promptChars=${prompt.length} elapsedMs=${elapsedMs}`,
         );
 
         return graded;
-    }
-
-    /** Diagnostics only: a failed model lookup is logged as "unknown" and never fails a graded answer. */
-    private async readModelName(provider: IAiProvider, userId?: string): Promise<string> {
-        try {
-            return await provider.getModelName(userId);
-        } catch {
-            return 'unknown';
-        }
     }
 }

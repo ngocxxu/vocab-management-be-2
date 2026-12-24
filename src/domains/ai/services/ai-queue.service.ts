@@ -1,7 +1,14 @@
 import type { VocabTrainerQueueName } from '../constants/vocab-trainer-job.constants';
 import type { ActiveVocabTrainerJob, VocabTrainerJobType } from '../dto/active-vocab-trainer-job.dto';
-import type { AudioEvaluationJobData, FillInBlankChoiceGenerationJobData, FillInBlankEvaluationJobData, MultipleChoiceGenerationJobData } from '@/queues/interfaces/job-payloads';
+import type {
+    AudioEvaluationJobData,
+    DialogueGenerationJobData,
+    FillInBlankChoiceGenerationJobData,
+    FillInBlankEvaluationJobData,
+    MultipleChoiceGenerationJobData,
+} from '@/queues/interfaces/job-payloads';
 import { AudioEvaluationProducer } from '@/queues/producers/audio-evaluation.producer';
+import { DialogueGenerationProducer } from '@/queues/producers/dialogue-generation.producer';
 import { FillInBlankChoiceGenerationProducer } from '@/queues/producers/fill-in-blank-choice-generation.producer';
 import { FillInBlankEvaluationProducer } from '@/queues/producers/fill-in-blank-evaluation.producer';
 import { MultipleChoiceGenerationProducer } from '@/queues/producers/multiple-choice-generation.producer';
@@ -14,6 +21,7 @@ import { AiConflictException } from '../exceptions';
 import {
     AttemptUndo,
     QueueAudioEvaluationParams,
+    QueueDialogueGenerationParams,
     QueueFillInBlankChoiceGenerationParams,
     QueueFillInBlankEvaluationParams,
     QueueJobResult,
@@ -35,6 +43,7 @@ export class AiQueueService {
         private readonly fillInBlankChoiceProducer: FillInBlankChoiceGenerationProducer,
         private readonly fillInBlankProducer: FillInBlankEvaluationProducer,
         private readonly vocabTrainerJobLockService: VocabTrainerJobLockService,
+        private readonly dialogueProducer: DialogueGenerationProducer,
     ) {}
 
     public async queueAudioEvaluation(params: QueueAudioEvaluationParams): Promise<QueueJobResult> {
@@ -52,6 +61,10 @@ export class AiQueueService {
 
     public async queueMultipleChoiceGeneration(params: QueueMultipleChoiceGenerationParams): Promise<QueueJobResult> {
         return this.withUserActiveJobLock(params, async (jobData, opts) => this.multipleChoiceProducer.generateQuestions(jobData as MultipleChoiceGenerationJobData, opts));
+    }
+
+    public async queueDialogueGeneration(params: QueueDialogueGenerationParams): Promise<QueueJobResult> {
+        return this.withUserActiveJobLock(params, async (jobData, opts) => this.dialogueProducer.generateDialogue(jobData as DialogueGenerationJobData, opts));
     }
 
     public async queueFillInBlankChoiceGeneration(params: QueueFillInBlankChoiceGenerationParams): Promise<QueueJobResult> {
@@ -113,6 +126,7 @@ export class AiQueueService {
             ['multiple-choice-generation', this.multipleChoiceProducer],
             ['fill-in-blank-choice-generation', this.fillInBlankChoiceProducer],
             ['fill-in-blank-evaluation', this.fillInBlankProducer],
+            ['dialogue-generation', this.dialogueProducer],
         ];
 
         for (const [queueName, producer] of producers) {

@@ -1,8 +1,9 @@
+import type { AiCallOptions } from '../providers/ai-provider.interface';
 import { LoggerService } from '@/shared';
 import { Injectable } from '@nestjs/common';
 import { VocabWithTextTargets } from '../../vocab-trainer/utils';
+import { AI_TASK } from '../constants/ai-task.constant';
 import { AiGenerationException } from '../exceptions';
-import { AiProviderFactory } from '../providers/ai-provider.factory';
 import { unwrapItems } from '../utils/ai-items.util';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
 import { TextTargetRecord, VocabForTextTargets } from '../utils/ai-text-types.util';
@@ -10,6 +11,7 @@ import { buildChoiceQuestions, isAiChoiceItem } from '../utils/choice-question.u
 import { AI_CONFIG } from '../utils/const.util';
 import { MultipleChoiceQuestion } from '../utils/type.util';
 import { AiLanguageNameService } from './ai-language-name.service';
+import { AiTaskRunner } from './ai-task-runner.service';
 
 type PreparedVocabItem = {
     index: number;
@@ -27,12 +29,12 @@ export class AiMultipleChoiceService {
     private static readonly GENERATION_BATCH_SIZE = 3;
 
     public constructor(
-        private readonly providerFactory: AiProviderFactory,
+        private readonly aiTaskRunner: AiTaskRunner,
         private readonly languageNameService: AiLanguageNameService,
         private readonly logger: LoggerService,
     ) {}
 
-    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string): Promise<MultipleChoiceQuestion[]> {
+    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, call: AiCallOptions = {}): Promise<MultipleChoiceQuestion[]> {
         if (vocabList.length === 0) return [];
 
         const preparedItems = await this.prepareVocabItems(vocabList);
@@ -44,7 +46,7 @@ export class AiMultipleChoiceService {
 
         for (let index = 0; index < preparedItems.length; index += AiMultipleChoiceService.GENERATION_BATCH_SIZE) {
             const batchItems = preparedItems.slice(index, index + AiMultipleChoiceService.GENERATION_BATCH_SIZE);
-            const batchQuestions = await this.generateBatchQuestions(batchItems, userId);
+            const batchQuestions = await this.generateBatchQuestions(batchItems, userId, call);
             questions.push(...batchQuestions);
         }
 
@@ -98,7 +100,7 @@ export class AiMultipleChoiceService {
         );
     }
 
-    private async generateBatchQuestions(vocabItems: PreparedVocabItem[], userId?: string): Promise<MultipleChoiceQuestion[]> {
+    private async generateBatchQuestions(vocabItems: PreparedVocabItem[], userId?: string, call: AiCallOptions = {}): Promise<MultipleChoiceQuestion[]> {
         if (vocabItems.length === 0) {
             return [];
         }
@@ -147,8 +149,9 @@ Required output shape:
 Return JSON only. No prose. No markdown. No comments.
 `;
 
-        const provider = await this.providerFactory.getProvider(userId);
-        const text = await provider.generateContent(prompt, userId, { json: true });
+        const text = await this.aiTaskRunner.run(AI_TASK.MULTIPLE_CHOICE_GENERATION, userId, call, async ({ provider, options }) =>
+            provider.generateContent(prompt, userId, { json: true, ...options }),
+        );
 
         const batchResponse = unwrapItems(parseJsonOrThrow<unknown>(text), isAiChoiceItem);
         const { questions, droppedQuestions } = buildChoiceQuestions(batchResponse, vocabItems.length);

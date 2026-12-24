@@ -1,7 +1,7 @@
 import { WsAuthService } from '@/auth';
 import { LoggerService, RedisPrefix, RedisService, RedisPubSubService, getWsCorsOptions } from '@/shared';
+import { describeError } from '@/shared/utils/error-description.util';
 import { parseAppLocale } from '@/shared/utils/locale.util';
-import { Logger } from '@nestjs/common';
 import { ConnectedSocket, MessageBody, OnGatewayConnection, OnGatewayDisconnect, OnGatewayInit, SubscribeMessage, WebSocketGateway, WebSocketServer } from '@nestjs/websockets';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -28,7 +28,6 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
     @WebSocketServer()
     public server!: Server;
 
-    private readonly logger = new Logger(ChatBotGateway.name);
     private readonly connectedUsers = new Map<string, ConnectedUser>();
 
     public constructor(
@@ -64,9 +63,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
             const messageId = await this.chatService.saveAndEnqueue(user.userId, dto.message, user.tier, parseAppLocale(dto.locale));
             client.emit('message_queued', { messageId });
         } catch (err) {
-            this.logger.error(
-                `[DEBUG] saveAndEnqueue failed: userId=${user.userId} error=${err instanceof Error ? err.message : String(err)} stack=${err instanceof Error ? err.stack : ''}`,
-            );
+            this.loggerService.error(`saveAndEnqueue failed: userId=${user.userId} error=${describeError(err)}`);
             client.emit('ai_error', { message: 'Failed to queue request', retryable: true, code: 'ENQUEUE_FAILED' });
         }
     }
@@ -88,7 +85,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
             const { items, nextCursor } = await this.chatService.getHistory(user.userId, body?.cursor);
             client.emit('history_loaded', { messages: items, nextCursor });
         } catch (err) {
-            this.logger.warn(`Failed to load history for userId=${user.userId}: ${err instanceof Error ? err.message : String(err)}`);
+            this.loggerService.warn(`Failed to load history for userId=${user.userId}: ${describeError(err)}`);
         }
     }
 
@@ -102,7 +99,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
     }
 
     public afterInit(): void {
-        this.logger.log('ChatBotGateway initialized');
+        this.loggerService.info('ChatBotGateway initialized');
     }
 
     public async handleConnection(client: Socket): Promise<void> {
@@ -110,7 +107,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
         try {
             authUser = await this.wsAuthService.authenticateSocket(client);
         } catch (err) {
-            this.logger.warn(`ChatBot auth rejected: ${err instanceof Error ? err.message : String(err)}`);
+            this.loggerService.warn(`ChatBot auth rejected: ${describeError(err)}`);
             client.emit('ai_error', { message: 'Authentication failed', retryable: false, code: 'AUTH_FAILED' });
             client.disconnect();
             return;
@@ -124,7 +121,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
                     const payload = JSON.parse(msg) as unknown;
                     client.emit('ai_done', payload);
                 } catch {
-                    this.logger.warn(`Failed to parse done payload for userId=${authUser.id}`);
+                    this.loggerService.warn(`Failed to parse done payload for userId=${authUser.id}`);
                 }
             };
 
@@ -133,7 +130,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
                     const payload = JSON.parse(msg) as unknown;
                     client.emit('ai_error', payload);
                 } catch {
-                    this.logger.warn(`Failed to parse error payload for userId=${authUser.id}`);
+                    this.loggerService.warn(`Failed to parse error payload for userId=${authUser.id}`);
                 }
             };
 
@@ -146,7 +143,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
                         client.emit('ai_confirm_required', payload);
                     }
                 } catch {
-                    this.logger.warn(`Failed to parse event payload for userId=${authUser.id}`);
+                    this.loggerService.warn(`Failed to parse event payload for userId=${authUser.id}`);
                 }
             };
 
@@ -163,7 +160,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
             client.data = { userId: authUser.id, tier } as Record<string, unknown>;
             this.loggerService.info(`ChatBot client connected: socketId=${client.id} userId=${authUser.id}`);
         } catch (err) {
-            this.logger.warn(`ChatBot setup failed for userId=${authUser.id}: ${err instanceof Error ? err.message : String(err)}`);
+            this.loggerService.warn(`ChatBot setup failed for userId=${authUser.id}: ${describeError(err)}`);
             client.emit('ai_error', { message: 'Connection setup failed', retryable: true, code: 'SETUP_FAILED' });
             client.disconnect();
             return;
@@ -175,7 +172,7 @@ export class ChatBotGateway implements OnGatewayInit, OnGatewayConnection, OnGat
                 client.emit('ai_done', { message: greeting.message });
             }
         } catch (err) {
-            this.logger.warn(`ChatBot ensureGreeting failed for userId=${authUser.id}: ${err instanceof Error ? err.message : String(err)}`);
+            this.loggerService.warn(`ChatBot ensureGreeting failed for userId=${authUser.id}: ${describeError(err)}`);
         }
     }
 

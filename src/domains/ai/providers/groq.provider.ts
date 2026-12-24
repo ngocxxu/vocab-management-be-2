@@ -1,22 +1,29 @@
 import { ConfigService } from '@/domains/platform/config/services';
-import { Injectable, Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Injectable } from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import FormData from 'form-data';
 import { readChatModel } from '../utils/chat-model.util';
-import { AI_CONFIG } from '../utils/const.util';
 import { OPENAI_JSON_OBJECT_FORMAT } from '../utils/json-mode.util';
-import { GenerateContentOptions, IAiProvider } from './ai-provider.interface';
+import { GenerateContentOptions, IAiProvider, TranscribeOptions } from './ai-provider.interface';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider';
+
+/** Groq's own model ids. The shared Gemini list must not be used here: Groq rejects Gemini ids. Used only when ai.model / ai.audio.model is unset. */
+const GROQ_DEFAULT_TEXT_MODEL = 'llama-3.3-70b-versatile';
+const GROQ_DEFAULT_AUDIO_MODEL = 'whisper-large-v3-turbo';
 
 @Injectable()
 export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvider {
-    protected readonly logger = new Logger(GroqProvider.name);
     protected readonly apiKey: string;
     protected readonly chatUrl = 'https://api.groq.com/openai/v1/chat/completions';
     private readonly transcriptionsUrl = 'https://api.groq.com/openai/v1/audio/transcriptions';
 
-    public constructor(private readonly configService: ConfigService) {
+    public constructor(
+        private readonly configService: ConfigService,
+        protected readonly logger: LoggerService,
+    ) {
         super();
         const apiKey = process.env.GROQ_API_KEY;
         if (!apiKey) {
@@ -27,7 +34,7 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
 
     public async generateContent(prompt: string, userId?: string, options?: GenerateContentOptions): Promise<string> {
         const hasAudio = !!(options?.audioBuffer && options?.audioMimeType);
-        const modelName = hasAudio ? await this.getAudioModelName(userId) : await this.getModelName(userId);
+        const modelName = options?.model ?? (hasAudio ? await this.getAudioModelName(userId) : await this.getModelName(userId));
 
         try {
             const response = await this.postGuarded(
@@ -42,6 +49,7 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
                     ],
                     ...(options?.json && OPENAI_JSON_OBJECT_FORMAT),
                 },
+                options ?? {},
                 {
                     headers: {
                         Authorization: `Bearer ${this.apiKey}`,
@@ -63,8 +71,8 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
         }
     }
 
-    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string): Promise<string> {
-        const modelName = await this.getAudioModelName(userId);
+    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string, options?: TranscribeOptions): Promise<string> {
+        const modelName = options?.model ?? (await this.getAudioModelName(userId));
 
         try {
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call
@@ -85,7 +93,7 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
 
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-call, @typescript-eslint/no-unsafe-member-access
             const headers = formData.getHeaders();
-            const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, {
+            const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, options ?? {}, {
                 headers: {
                     Authorization: `Bearer ${this.apiKey}`,
                     ...(headers as Record<string, string>),
@@ -110,7 +118,7 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
 
     public async getModelName(userId?: string): Promise<string> {
         const configValue = await this.configService.getConfig(userId || null, 'ai.model');
-        return configValue && typeof configValue === 'string' ? configValue : AI_CONFIG.models?.[0] || '';
+        return configValue && typeof configValue === 'string' ? configValue : GROQ_DEFAULT_TEXT_MODEL;
     }
 
     public async getChatModelName(userId?: string): Promise<string> {
@@ -119,10 +127,7 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
 
     public async getAudioModelName(userId?: string): Promise<string> {
         const audioModelConfig = await this.configService.getConfig(userId || null, 'ai.audio.model');
-        if (audioModelConfig && typeof audioModelConfig === 'string') {
-            return audioModelConfig;
-        }
-        return this.getModelName(userId);
+        return audioModelConfig && typeof audioModelConfig === 'string' ? audioModelConfig : GROQ_DEFAULT_AUDIO_MODEL;
     }
 
     protected handleApiError(error: unknown, operation: string, modelName: string): void {
@@ -141,19 +146,14 @@ export class GroqProvider extends OpenAiCompatibleProvider implements IAiProvide
             } else if (statusCode === 429) {
                 errorMessage = 'Groq API: Rate limit exceeded. Please try again later.';
             } else if (statusCode === 400) {
-                errorMessage = `Groq API: Bad request. ${errorData?.error?.message || ''}`;
+                errorMessage = 'Groq API: Bad request.';
             } else if (statusCode) {
-                errorMessage = `Groq API: Request failed with status ${statusCode}. ${errorData?.error?.message || ''}`;
+                errorMessage = `Groq API: Request failed with status ${statusCode}.`;
             }
 
-            this.logger.error(`${errorMessage}`, {
-                statusCode,
-                errorData,
-                model: modelName,
-                operation,
-            });
+            this.logger.error(`${errorMessage} statusCode=${statusCode ?? 'none'} type=${errorData?.error?.type ?? 'none'} model=${modelName} operation=${operation}`);
         } else {
-            this.logger.error(`Groq API ${operation} error:`, error);
+            this.logger.error(`Groq API ${operation} error: ${describeError(error)}`);
         }
     }
 

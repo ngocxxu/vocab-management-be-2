@@ -43,6 +43,15 @@ export type QueueMultipleChoiceGenerationParams = QueueJobIdentity & {
     userId: string;
 };
 
+export type QueueDialogueGenerationParams = QueueJobIdentity & {
+    vocabTrainerId: string;
+    targetLanguageWords: string[];
+    sourceLanguageWords: string[];
+    targetLanguageCode: string;
+    sourceLanguageCode: string;
+    userId: string;
+};
+
 export type QueueFillInBlankChoiceGenerationParams = QueueJobIdentity & {
     vocabTrainerId: string;
     vocabList: VocabWithTextTargets[];

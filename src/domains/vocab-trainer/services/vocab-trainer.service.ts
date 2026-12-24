@@ -268,26 +268,31 @@ export class VocabTrainerService {
                     }
                 });
 
-                if (targetLanguageWords.length > 0) {
-                    const dialogueResult = await this.aiService.generateDialogueForVocabs(
+                // Same rule as the multiple-choice questions: generate when missing, or again after a submit.
+                const isDialogueExist = Array.isArray(trainer.questionAnswers) && trainer.questionAnswers.length > 0;
+                const shouldRegenerateDialogue = isDialogueExist && trainer.lastExamSubmittedAt !== null;
+
+                if (targetLanguageWords.length === 0) {
+                    trainer.questionAnswers = [];
+                } else if (!isDialogueExist || shouldRegenerateDialogue) {
+                    if (shouldRegenerateDialogue) {
+                        await this.vocabTrainerRepository.updateVocabTrainerFields(trainer.id, { questionAnswers: [] });
+                    }
+
+                    // The LLM call runs in the dialogue job, not in this request.
+                    const { jobId } = await this.aiService.queueDialogueGeneration({
+                        vocabTrainerId: trainer.id,
                         targetLanguageWords,
                         sourceLanguageWords,
                         targetLanguageCode,
                         sourceLanguageCode,
-                        trainer.userId,
-                    );
-
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-                    const dialogue: Array<{ speaker: string; text: string }> = JSON.parse(JSON.stringify(dialogueResult.dialogue));
-
-                    // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-                    trainer.questionAnswers = dialogue;
-
-                    await this.vocabTrainerRepository.update(trainer.id, {
-                        questionAnswers: dialogue,
+                        userId: trainer.userId,
+                        jobType: 'audio-dialogue',
+                        queueName: 'dialogue-generation',
                     });
-                } else {
+
                     trainer.questionAnswers = [];
+                    (trainer as VocabTrainer & { jobId?: string }).jobId = jobId;
                 }
             }
         }

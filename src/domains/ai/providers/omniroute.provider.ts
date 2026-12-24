@@ -1,11 +1,13 @@
 import { ConfigService } from '@/domains/platform/config/services';
-import { Injectable, Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Injectable } from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
 // eslint-disable-next-line import/no-extraneous-dependencies
 import FormData from 'form-data';
 import { readChatModel } from '../utils/chat-model.util';
 import { OPENAI_JSON_OBJECT_FORMAT } from '../utils/json-mode.util';
-import { ChatParams, ChatResponse, GenerateContentOptions, IAiProvider } from './ai-provider.interface';
+import { AiCallOptions, ChatParams, ChatResponse, GenerateContentOptions, IAiProvider, TranscribeOptions } from './ai-provider.interface';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider';
 
 @Injectable()
@@ -31,12 +33,14 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
         'qwen3-asr': 'qwen-code',
     };
 
-    protected readonly logger = new Logger(OmniRouteProvider.name);
     protected readonly apiKey: string;
     protected readonly chatUrl = 'https://omniroute.ngocquach.com/v1/chat/completions';
     private readonly transcriptionsUrl = 'https://omniroute.ngocquach.com/v1/audio/transcriptions';
 
-    public constructor(private readonly configService: ConfigService) {
+    public constructor(
+        private readonly configService: ConfigService,
+        protected readonly logger: LoggerService,
+    ) {
         super();
         const apiKey = process.env.OMNIROUTE_API_KEY;
         if (!apiKey) {
@@ -50,7 +54,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
         if (response.type === 'text') {
             const stripped = this.stripOmniModelTag(response.content);
             if (!stripped && response.content) {
-                this.logger.warn(`chat.omni.empty_after_strip raw="${response.content.substring(0, 200)}"`);
+                this.logger.warn(`chat.omni.empty_after_strip contentLength=${response.content.length}`);
             }
             return { ...response, content: stripped };
         }
@@ -58,7 +62,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
     }
 
     public async generateContent(prompt: string, userId?: string, options?: GenerateContentOptions): Promise<string> {
-        const modelName = await this.getModelName(userId);
+        const modelName = options?.model ?? (await this.getModelName(userId));
 
         try {
             const response = await this.postGuarded(
@@ -73,12 +77,12 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
                     ],
                     ...(options?.json && OPENAI_JSON_OBJECT_FORMAT),
                 },
+                options ?? {},
                 {
                     headers: {
                         Authorization: `Bearer ${this.apiKey}`,
                         'Content-Type': 'application/json',
                     },
-                    signal: options?.signal,
                 },
             );
 
@@ -95,8 +99,8 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
         }
     }
 
-    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string): Promise<string> {
-        const modelName = await this.getAudioModelName(userId);
+    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string, options?: TranscribeOptions): Promise<string> {
+        const modelName = options?.model ?? (await this.getAudioModelName(userId));
 
         try {
             const formData = new FormData();
@@ -108,7 +112,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
             formData.append('language', sourceLanguage);
 
             const headers = formData.getHeaders() as Record<string, string>;
-            const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, {
+            const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, options ?? {}, {
                 headers: {
                     Authorization: `Bearer ${this.apiKey}`,
                     ...headers,
@@ -124,7 +128,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
         } catch (error) {
             if (this.shouldRetryWithDefaultAudioModel(error, modelName)) {
                 this.logger.warn(`Configured OmniRoute audio model "${modelName}" is invalid for transcription. Falling back to "${OmniRouteProvider.DEFAULT_AUDIO_MODEL}".`);
-                return this.transcribeWithModel(audioBuffer, mimeType, sourceLanguage, OmniRouteProvider.DEFAULT_AUDIO_MODEL);
+                return this.transcribeWithModel(audioBuffer, mimeType, sourceLanguage, OmniRouteProvider.DEFAULT_AUDIO_MODEL, options ?? {});
             }
 
             this.handleApiError(error, 'transcribeAudio', modelName);
@@ -152,7 +156,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
 
     protected handleApiError(error: unknown, operation: string, modelName: string): void {
         if (axios.isAxiosError(error)) {
-            const axiosError = error as AxiosError<{ error?: { message?: string } }>;
+            const axiosError = error as AxiosError<{ error?: { message?: string; type?: string } }>;
 
             if (axiosError.code === 'ERR_CANCELED') {
                 return;
@@ -169,23 +173,18 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
             } else if (statusCode === 429) {
                 errorMessage = 'OmniRoute API: Rate limit exceeded. Please try again later.';
             } else if (statusCode === 400) {
-                errorMessage = `OmniRoute API: Bad request. ${errorData?.error?.message || ''}`;
+                errorMessage = 'OmniRoute API: Bad request.';
             } else if (statusCode) {
-                errorMessage = `OmniRoute API: Request failed with status ${statusCode}. ${errorData?.error?.message || ''}`;
+                errorMessage = `OmniRoute API: Request failed with status ${statusCode}.`;
             } else {
                 errorMessage = `OmniRoute API ${operation} failed: ${axiosError.code ?? 'network error'}`;
             }
 
-            this.logger.error(errorMessage, {
-                statusCode,
-                errorData,
-                model: modelName,
-                operation,
-            });
+            this.logger.error(`${errorMessage} statusCode=${statusCode ?? 'none'} type=${errorData?.error?.type ?? 'none'} model=${modelName} operation=${operation}`);
             return;
         }
 
-        this.logger.error(`OmniRoute API ${operation} error:`, error);
+        this.logger.error(`OmniRoute API ${operation} error: ${describeError(error)}`);
     }
 
     private stripOmniModelTag(content: string): string {
@@ -220,7 +219,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
         return 'wav';
     }
 
-    private async transcribeWithModel(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, modelName: string): Promise<string> {
+    private async transcribeWithModel(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, modelName: string, call: AiCallOptions): Promise<string> {
         const formData = new FormData();
         formData.append('file', audioBuffer, {
             filename: `audio.${this.getFileExtension(mimeType)}`,
@@ -230,7 +229,7 @@ export class OmniRouteProvider extends OpenAiCompatibleProvider implements IAiPr
         formData.append('language', sourceLanguage);
 
         const headers = formData.getHeaders() as Record<string, string>;
-        const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, {
+        const response = await this.postGuarded<{ text?: string }>(this.transcriptionsUrl, formData, call, {
             headers: {
                 Authorization: `Bearer ${this.apiKey}`,
                 ...headers,

@@ -101,6 +101,33 @@ describe('LogInterceptor', () => {
         expect(caught).toBe(thrown);
     });
 
+    test('logs the URL without its query string', async () => {
+        // Arrange
+        const logger = buildLogger();
+        const interceptor = new LogInterceptor(logger as unknown as LoggerService);
+        const next: CallHandler = { handle: () => of({} as never) };
+        const context = {
+            switchToHttp: () => ({
+                getRequest: () => ({
+                    method: 'GET',
+                    ip: '10.0.0.1',
+                    protocol: 'http',
+                    hostname: 'vocab-be',
+                    originalUrl: '/api/v1/vocab?search=secret',
+                }),
+            }),
+        } as unknown as ExecutionContext;
+
+        // Act
+        await new Promise<void>((resolve) => {
+            interceptor.intercept(context, next).subscribe({ complete: () => resolve() });
+        });
+
+        // Assert
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('http://vocab-be/api/v1/vocab'));
+        expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('search='));
+    });
+
     test('still logs successful responses at info', async () => {
         // Arrange
         const logger = buildLogger();

@@ -1,11 +1,9 @@
+import { LoggerService } from '@/shared/services/logger.service';
 import { externalBreakerOptions, requestSignal } from '@/shared/utils/circuit-breaker.util';
-import { Logger } from '@nestjs/common';
 import axios, { AxiosRequestConfig, AxiosResponse } from 'axios';
 import CircuitBreaker from 'opossum';
-import { ChatHistoryMessage, ChatParams, ChatResponse } from './ai-provider.interface';
-
-/** Chat replies can take a long time, so the timeout is generous. */
-const CHAT_CALL_TIMEOUT_MS = 90_000;
+import { AI_CALL_LIMITS } from '../constants/ai-call.constant';
+import { AiCallOptions, ChatHistoryMessage, ChatParams, ChatResponse } from './ai-provider.interface';
 
 type OpenAiChatApiResponse = {
     choices: Array<{ message: { content: string | null; tool_calls?: Array<{ id: string; function: { name: string; arguments: string } }> } }>;
@@ -14,21 +12,20 @@ type OpenAiChatApiResponse = {
 
 export abstract class OpenAiCompatibleProvider {
     /** Guards every HTTP call of this provider (chat and generateContent). One breaker per provider instance; instances are cached per provider type. */
-    private readonly apiBreaker = new CircuitBreaker(async (call: () => Promise<unknown>) => call(), externalBreakerOptions(CHAT_CALL_TIMEOUT_MS));
+    private readonly apiBreaker = new CircuitBreaker(async (call: () => Promise<unknown>) => call(), externalBreakerOptions(AI_CALL_LIMITS.BREAKER_TIMEOUT_MS));
 
     protected abstract readonly apiKey: string;
     protected abstract readonly chatUrl: string;
-    protected abstract readonly logger: Logger;
+    protected abstract readonly logger: LoggerService;
 
     public async chat(params: ChatParams): Promise<ChatResponse> {
-        const modelName = await this.getChatModelName();
+        const modelName = params.model ?? (await this.getChatModelName());
         const resolvedModel = this.resolveModelName(modelName);
         const messages = this.buildOpenAiMessages(params.systemPrompt, params.history);
         const body = this.buildChatBody(resolvedModel, messages, params);
         try {
-            const response = await this.postGuarded<OpenAiChatApiResponse>(this.chatUrl, body, {
+            const response = await this.postGuarded<OpenAiChatApiResponse>(this.chatUrl, body, params, {
                 headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
-                signal: params.signal,
             });
             const choice = response.data.choices[0];
             const msg = choice?.message;
@@ -48,12 +45,12 @@ export abstract class OpenAiCompatibleProvider {
     }
 
     /**
-     * POST through this provider's breaker. The request also gets a timeout signal, so a timed-out call stops
-     * instead of running on. `config.signal` (the caller's cancel) still applies.
+     * POST through this provider's breaker. The request stops at the caller's signal or at `call.timeoutMs`, whichever comes
+     * first, so an abandoned call does not keep running on the provider.
      */
-    protected async postGuarded<T = unknown>(url: string, body: unknown, config: AxiosRequestConfig = {}): Promise<AxiosResponse<T>> {
-        // Axios types its signal as GenericAbortSignal, which is not the DOM AbortSignal, so the cast is needed here.
-        const guarded: AxiosRequestConfig = { ...config, signal: requestSignal(CHAT_CALL_TIMEOUT_MS, config.signal as AbortSignal | undefined) };
+    protected async postGuarded<T = unknown>(url: string, body: unknown, call: AiCallOptions, config: AxiosRequestConfig = {}): Promise<AxiosResponse<T>> {
+        const timeoutMs = call.timeoutMs ?? AI_CALL_LIMITS.DEFAULT_REQUEST_TIMEOUT_MS;
+        const guarded: AxiosRequestConfig = { ...config, signal: requestSignal(timeoutMs, call.signal) };
         return (await this.apiBreaker.fire(async () => axios.post<T>(url, body, guarded))) as AxiosResponse<T>;
     }
 
@@ -92,7 +89,7 @@ export abstract class OpenAiCompatibleProvider {
         return messages;
     }
 
+    public abstract getChatModelName(userId?: string): Promise<string>;
     protected abstract getModelName(userId?: string): Promise<string>;
-    protected abstract getChatModelName(userId?: string): Promise<string>;
     protected abstract handleApiError(error: unknown, operation: string, modelName: string): void;
 }

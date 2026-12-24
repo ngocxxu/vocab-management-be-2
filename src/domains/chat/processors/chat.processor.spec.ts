@@ -11,12 +11,20 @@ function toolStub(overrides: { name: string; description: string; isWrite: boole
     return { schema: z.object({}), timeoutMs: 1000, execute: jest.fn().mockResolvedValue({ id: 'cmu59y103000413rio3j275ri' }), ...overrides };
 }
 
+// Stands in for AiTaskRunner: runs the chat call on the given provider, with no task override.
+const runnerFor = (provider: object) => ({
+    run: async (_task: unknown, _userId: unknown, _call: unknown, invoke: (target: unknown) => Promise<unknown>) => {
+        const result = await invoke({ provider, options: {}, model: 'test-model' });
+        return result;
+    },
+});
+
 function buildProcessor(replyText: string, options: { steps?: TestReply[]; tool?: unknown } = {}) {
     const replies: TestReply[] = options.steps ?? [{ type: 'text', content: replyText, tokenCount: 3 }];
     const provider = { chat: jest.fn() };
     replies.forEach((reply) => provider.chat.mockResolvedValueOnce(reply));
     provider.chat.mockResolvedValue(replies[replies.length - 1]);
-    const aiProviderFactory = { getChatProvider: jest.fn().mockResolvedValue(provider) };
+    const aiTaskRunner = runnerFor(provider);
     const userRepository = { findById: jest.fn().mockResolvedValue({ firstName: 'An', lastName: 'Nguyen', role: 'MEMBER' }) };
     const chatMessageRepository = {
         findLastN: jest.fn().mockResolvedValue([{ id: 'msg-1', role: ChatRole.USER, message: 'hello' }]),
@@ -35,7 +43,7 @@ function buildProcessor(replyText: string, options: { steps?: TestReply[]; tool?
     const processor = new ChatProcessor(
         redisPubSub as never,
         redisService as never,
-        aiProviderFactory as never,
+        aiTaskRunner as never,
         userRepository as never,
         chatMessageRepository as never,
         mcpToolRegistry as never,

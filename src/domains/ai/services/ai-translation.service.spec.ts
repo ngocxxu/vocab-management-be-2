@@ -1,13 +1,22 @@
 import { AiTranslationService } from './ai-translation.service';
 
+// Stands in for AiTaskRunner: runs the call on the given provider, with no task override.
+const runnerFor = (provider: object) => ({
+    run: async (_task: unknown, _userId: unknown, _call: unknown, invoke: (target: unknown) => Promise<unknown>) => {
+        const result = await invoke({ provider, options: {}, model: 'test-model' });
+        return result;
+    },
+});
+
 describe('AiTranslationService.translateVocab', () => {
     const wordTypes = [{ id: 'wt-noun', name: 'noun', description: 'a naming word' }];
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 
     const build = (reply: Record<string, unknown>) => {
         const generateContent = jest.fn().mockResolvedValue(JSON.stringify(reply));
-        const providerFactory = { getProvider: jest.fn().mockResolvedValue({ generateContent }) };
+        const aiTaskRunner = runnerFor({ generateContent });
         const wordTypeRepository = { findAll: jest.fn().mockResolvedValue(wordTypes) };
-        const service = new AiTranslationService(providerFactory as never, wordTypeRepository as never);
+        const service = new AiTranslationService(aiTaskRunner as never, wordTypeRepository as never, logger as never);
 
         return { service, generateContent };
     };

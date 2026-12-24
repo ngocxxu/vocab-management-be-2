@@ -1,4 +1,5 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { Injectable } from '@nestjs/common';
 import { NotificationAction, NotificationType, PriorityLevel } from '@prisma/client';
 import { SSEService } from './sse.service';
 
@@ -15,9 +16,10 @@ export interface NotificationEvent {
 
 @Injectable()
 export class SSEPublisherService {
-    private readonly logger = new Logger(SSEPublisherService.name);
-
-    public constructor(private readonly sseService: SSEService) {}
+    public constructor(
+        private readonly sseService: SSEService,
+        private readonly logger: LoggerService,
+    ) {}
 
     /**
      * Publish a notification event to specific users
@@ -56,7 +58,7 @@ export class SSEPublisherService {
 
             const success = this.sseService.sendToUser(userId, userEvent);
             if (success) {
-                this.logger.log(`Notification ${notificationId} sent to user ${userId}`);
+                this.logger.info(`Notification ${notificationId} sent to user ${userId}`);
             } else {
                 this.logger.warn(`Failed to send notification ${notificationId} to user ${userId} - user not connected`);
             }
@@ -77,7 +79,7 @@ export class SSEPublisherService {
         };
 
         this.sseService.broadcast(event);
-        this.logger.log(`System event '${eventType}' broadcasted to all connected users`);
+        this.logger.info(`System event '${eventType}' broadcasted to all connected users`);
     }
 
     /**
@@ -95,7 +97,7 @@ export class SSEPublisherService {
         };
 
         this.sseService.sendToUsers(userIds, event);
-        this.logger.log(`Custom event '${eventType}' sent to ${userIds.length} users`);
+        this.logger.info(`Custom event '${eventType}' sent to ${userIds.length} users`);
     }
 
     /**

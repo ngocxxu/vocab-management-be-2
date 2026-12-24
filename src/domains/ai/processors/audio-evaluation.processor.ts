@@ -9,10 +9,11 @@ import { NotificationGateway } from '../../platform/events/gateway/notification.
 import { EReminderType } from '../../reminder/utils';
 import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
 import { isSupersededAttempt } from '../../vocab-trainer/utils/pass-rules.util';
+import { VOCAB_TRAINER_AI_CONFIG } from '../constants/vocab-trainer-job.constants';
 import { AiService } from '../services/ai.service';
 import { GradingNotificationService } from '../services/grading-notification.service';
 import { VocabTrainerJobLockService } from '../services/vocab-trainer-job-lock.service';
-import { classifyAiJobFailure, mayRecordGradingFailure, recordGradingFailure, StaleAiJobError, withAiCallTimeout } from '../utils/ai-job.util';
+import { classifyAiJobFailure, mayRecordGradingFailure, recordGradingFailure, remainingJobBudgetMs, StaleAiJobError, withAiCallTimeout } from '../utils/ai-job.util';
 
 type AudioCompleted = { transcript?: string; markdownReport?: string; superseded?: boolean; trainerDeleted?: boolean };
 
@@ -41,6 +42,10 @@ export class AudioEvaluationProcessor {
         const jobId = String(job.id ?? '');
         // The submit time says which submit this job may write for. Jobs queued before #17 have none: the job time.
         const submittedAt = new Date(job.data.submittedAt ?? job.timestamp);
+        // The download, transcribe and evaluate steps share one budget. It ends JOB_FINISH_MARGIN_SECONDS before Bull's job timeout.
+        const jobStartedAt = Date.now();
+        const jobBudgetMs = (VOCAB_TRAINER_AI_CONFIG.JOB_TIMEOUT_SECONDS - VOCAB_TRAINER_AI_CONFIG.JOB_FINISH_MARGIN_SECONDS) * 1000;
+        const stepTimeoutMs = (capMs: number): number => Math.min(capMs, remainingJobBudgetMs(jobStartedAt, jobBudgetMs));
 
         try {
             const ownsLock = await this.vocabTrainerJobLockService.isOwner(userId, String(jobId), lockToken);
@@ -60,24 +65,37 @@ export class AudioEvaluationProcessor {
 
             this.notificationGateway.emitAudioEvaluationProgress(userId, jobId, 'evaluating');
 
-            const audioBuffer = await withAiCallTimeout(this.aiService.downloadAudioFromCloudinary(fileId), 'Audio download');
+            const audioBuffer = await withAiCallTimeout(
+                async (call) => this.aiService.downloadAudioFromCloudinary(fileId, call),
+                'Audio download',
+                stepTimeoutMs(VOCAB_TRAINER_AI_CONFIG.AI_CALL_TIMEOUT_SECONDS * 1000),
+            );
             const mimeType = 'audio/webm';
 
-            const transcript = await withAiCallTimeout(this.aiService.transcribeAudio(audioBuffer, mimeType, sourceLanguageCode, userId), 'Audio transcription');
+            const transcript = await withAiCallTimeout(
+                async (call) => this.aiService.transcribeAudio(audioBuffer, mimeType, sourceLanguageCode, userId, call),
+                'Audio transcription',
+                stepTimeoutMs(VOCAB_TRAINER_AI_CONFIG.AI_CALL_TIMEOUT_SECONDS * 1000),
+            );
 
             const evaluationResult = await withAiCallTimeout(
-                this.aiService.evaluateTranslation({
-                    targetDialogue,
-                    transcript,
-                    sourceLanguageCode,
-                    targetLanguageCode,
-                    sourceWords,
-                    targetStyle,
-                    targetAudience,
-                    userId,
-                    locale: job.data.locale,
-                }),
+                async (call) =>
+                    this.aiService.evaluateTranslation(
+                        {
+                            targetDialogue,
+                            transcript,
+                            sourceLanguageCode,
+                            targetLanguageCode,
+                            sourceWords,
+                            targetStyle,
+                            targetAudience,
+                            userId,
+                            locale: job.data.locale,
+                        },
+                        call,
+                    ),
                 'Translation evaluation',
+                stepTimeoutMs(VOCAB_TRAINER_AI_CONFIG.AI_EVALUATION_CALL_TIMEOUT_SECONDS * 1000),
             );
 
             const markdownReport = this.aiService.formatMarkdownReport(evaluationResult, transcript);

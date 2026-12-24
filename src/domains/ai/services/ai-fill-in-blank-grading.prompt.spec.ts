@@ -1,10 +1,18 @@
 import { AiFillInBlankGradingService } from './ai-fill-in-blank-grading.service';
 
+// Stands in for AiTaskRunner: runs the call on the given provider, with no task override.
+const runnerFor = (provider: object) => ({
+    run: async (_task: unknown, _userId: unknown, _call: unknown, invoke: (target: unknown) => Promise<unknown>) => {
+        const result = await invoke({ provider, options: {}, model: 'test-model' });
+        return result;
+    },
+});
+
 describe('AiFillInBlankGradingService prompt', () => {
     // One item for the one submitted answer, so the strict reply check passes.
     const reply = JSON.stringify({ items: [{ answerIndex: 0, difference: 'none', isCorrect: true, explanation: 'Good.' }] });
     const generateContent = jest.fn().mockResolvedValue(reply);
-    const providerFactory = { getProvider: jest.fn().mockResolvedValue({ generateContent }) };
+    const aiTaskRunner = runnerFor({ generateContent });
     const languageNameService = { getLanguageName: jest.fn().mockResolvedValue('Korean') };
     const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() };
 
@@ -12,9 +20,8 @@ describe('AiFillInBlankGradingService prompt', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        providerFactory.getProvider.mockResolvedValue({ generateContent });
         generateContent.mockResolvedValue(reply);
-        service = new AiFillInBlankGradingService(logger as never, providerFactory as never, languageNameService as never);
+        service = new AiFillInBlankGradingService(logger as never, aiTaskRunner as never, languageNameService as never);
     });
 
     // A sentence-length Korean answer: not an exact-match case, so it goes to the AI prompt.

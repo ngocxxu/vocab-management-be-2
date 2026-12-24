@@ -540,7 +540,13 @@ describe('FillInBlankEvaluationProcessor AI timeout and incomplete replies (#18)
         await processor.processFillInBlankEvaluation(jobAt(1) as never);
 
         // Assert: attemptsMade 1 means this run is attempt 2
-        expect(aiService.evaluateAllFillInBlankAnswers).toHaveBeenCalledWith(expect.any(Array), 'u1', undefined, { jobId: 'j1', attempt: 2 });
+        expect(aiService.evaluateAllFillInBlankAnswers).toHaveBeenCalledWith(
+            expect.any(Array),
+            'u1',
+            undefined,
+            { jobId: 'j1', attempt: 2 },
+            expect.objectContaining({ signal: expect.any(AbortSignal) }),
+        );
     });
 
     test('a timeout logs one failure line with kind=timeout, the attempt and the job id', async () => {

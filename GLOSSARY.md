@@ -28,6 +28,20 @@ _Avoid_: Lock (that means a real Postgres row lock, a different thing)
 A stale state selected by `claimDue`'s read-only scan, before the lease is confirmed. Provisional — another worker's concurrent UPDATE may win the row first, so a candidate is not yet guaranteed to belong to this worker.
 _Avoid_: Claimed vocab (that means the row after the lease succeeded)
 
+**Serving model**:
+The embedding model semantic search reads. Stored as `serving` in `ai.embedding`. Changes only by promote.
+_Avoid_: Current model, active model
+
+**Target model**:
+The embedding model the worker builds. Stored as `target` in `ai.embedding`. Set by the admin. It becomes the serving model only after a full build.
+_Avoid_: New model (it is not live until promoted)
+
+**Build**:
+The worker re-embedding every vocab row into the target model. Runs while the serving and target models differ.
+
+**Promote**:
+Setting the serving model to the target model, once no row is pending for the target. Search switches at this moment.
+
 **Semantic search**:
 The primary search: embeds the query with Gemini and ranks vocabs by vector similarity in Qdrant. Cross-language by design.
 _Avoid_: Search (too generic — always say which kind)

@@ -1,12 +1,15 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { Injectable } from '@nestjs/common';
 import { LanguageRepository } from '../../catalog/language/repositories';
 
 @Injectable()
 export class AiLanguageNameService {
-    private readonly logger = new Logger(AiLanguageNameService.name);
     private readonly languageNameCache = new Map<string, string>();
 
-    public constructor(private readonly languageRepository: LanguageRepository) {}
+    public constructor(
+        private readonly languageRepository: LanguageRepository,
+        private readonly logger: LoggerService,
+    ) {}
 
     public async getLanguageName(code: string): Promise<string> {
         if (!code) {

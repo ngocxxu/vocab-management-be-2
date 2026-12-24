@@ -25,7 +25,7 @@ describe('VocabService delete while the word is in a trainer', () => {
             delete: jest.fn().mockResolvedValue({ id: 'v1', textSource: 'apple' }),
             clearListCaches: jest.fn().mockResolvedValue(undefined),
         };
-        service = new VocabService(repository as never, unused, unused, unused, unused, unused, unused, unused, unused, unused);
+        service = new VocabService(repository as never, unused, unused, unused, unused, unused, unused, unused, unused, unused, unused);
         jest.spyOn(service as never, 'buildResponse' as never).mockResolvedValue({ id: 'v1' } as never);
     });
 

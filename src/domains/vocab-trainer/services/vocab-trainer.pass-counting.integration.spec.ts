@@ -122,7 +122,7 @@ describeWithDb('Pass counting (real Postgres and Redis)', () => {
         await prisma.$connect();
 
         lock = new VocabTrainerJobLockService({ client: redis } as never, logger as never);
-        aiQueue = new AiQueueService(unused, unused, unused, unused, lock);
+        aiQueue = new AiQueueService(unused, unused, unused, unused, lock, unused);
         const reminderSchedules = new ReminderScheduleRepository(prisma);
         const reminderAfterExam = new VocabTrainerReminderAfterExamService();
         const trainerRepository = new VocabTrainerRepository(prisma);

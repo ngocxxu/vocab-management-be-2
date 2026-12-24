@@ -15,7 +15,7 @@ export interface ClaimedVocab {
     /** Computed in SQL at claim time — never recomputed in TS (formats differ). */
     sourceVersion: string;
     contentHash: string | null;
-    /** `EMBEDDING_SPEC_ID` at last successful embed — null if never embedded under a tracked spec. */
+    /** The embedding spec id (see embeddingSpecId) at last successful embed — null if never embedded under a tracked spec. */
     embeddingSpec: string | null;
     textTargets: string[];
 }
@@ -41,6 +41,23 @@ const SOURCE_VERSION_SQL = Prisma.sql`
       || ':' || COUNT(tt.id)::text
 `;
 
+/**
+ * True while a row still needs the target model: no state row yet, its source changed, or it was built under another model.
+ * Uses the `cv` and `s` aliases of {@link VocabEmbeddingRepository.countBuildProgress}.
+ */
+function pendingFor(targetSpecId: string): Prisma.Sql {
+    return Prisma.sql`(s.vocab_id IS NULL OR s.source_version IS DISTINCT FROM cv.new_version OR s.embedding_spec IS DISTINCT FROM ${targetSpecId})`;
+}
+
+/** How far one model's build has got, counted over every vocab row. */
+export interface EmbeddingBuildProgress {
+    total: number;
+    /** Rows the target model has not built yet. Zero means the build is finished. */
+    pending: number;
+    /** Pending rows whose last attempt failed. They retry with backoff and block the switch until they succeed. */
+    failing: number;
+}
+
 @Injectable()
 export class VocabEmbeddingRepository {
     public constructor(private readonly prisma: PrismaService) {}
@@ -65,6 +82,7 @@ export class VocabEmbeddingRepository {
 
     /**
      * Leases up to `limit` vocabs whose source data changed since the last embed.
+     * Rows whose source changed come first, so an edit reaches search before a backlog rebuild.
      *
      * Two statements on purpose. `FOR UPDATE` cannot be combined with `GROUP BY`
      * (Postgres rejects it outright), so the candidate scan runs unlocked and the
@@ -88,7 +106,7 @@ export class VocabEmbeddingRepository {
             GROUP BY v.id, v.updated_at, s.source_version, s.embedding_spec
             HAVING s.source_version IS DISTINCT FROM (${SOURCE_VERSION_SQL})
                 OR s.embedding_spec IS DISTINCT FROM ${specId}
-            ORDER BY v.updated_at ASC
+            ORDER BY (s.source_version IS DISTINCT FROM (${SOURCE_VERSION_SQL})) DESC, v.updated_at ASC
             LIMIT ${limit}
         `;
 
@@ -161,14 +179,33 @@ export class VocabEmbeddingRepository {
     /**
      * Source changed but the embedded text did not — e.g. only `grammar` was
      * edited. Records the new version so the cheap gate stops re-selecting this
-     * row, without spending an embedding call. Also stamps `specId`: the only
-     * way an empty-text row (which never calls markEmbedded) stops being due
-     * after an EMBEDDING_SPEC change.
+     * row, without spending an embedding call. Also stamps `specId` with the
+     * target model, so the row counts as built for that model.
      */
     public async markUnchanged(vocabId: string, sourceVersion: string, specId: string): Promise<void> {
         await this.prisma.vocabEmbeddingState.update({
             where: { vocabId },
             data: { sourceVersion, embeddingSpec: specId, attempt: 0, nextAttemptAt: null, lastError: null, lockedBy: null, lockedAt: null },
+        });
+    }
+
+    /**
+     * The vocab has no text to embed, and its points are gone from every collection, so search never returns it. The row stops
+     * being due. Clears the content hash, so a later non-empty text reads as changed.
+     */
+    public async markEmptied(vocabId: string, sourceVersion: string, specId: string): Promise<void> {
+        await this.prisma.vocabEmbeddingState.update({
+            where: { vocabId },
+            data: {
+                sourceVersion,
+                contentHash: null,
+                embeddingSpec: specId,
+                attempt: 0,
+                nextAttemptAt: null,
+                lastError: null,
+                lockedBy: null,
+                lockedAt: null,
+            },
         });
     }
 
@@ -205,6 +242,29 @@ export class VocabEmbeddingRepository {
             select: { attempt: true },
         });
         return state?.attempt ?? 0;
+    }
+
+    /**
+     * Counts how far the target model's build has got, over every vocab row.
+     *
+     * LEFT JOIN on purpose: a vocab with no state row yet is still pending, so the count can never report "finished" while rows
+     * are unseeded. Failing rows count as pending too.
+     */
+    public async countBuildProgress(targetSpecId: string): Promise<EmbeddingBuildProgress> {
+        const [progress] = await this.prisma.$queryRaw<EmbeddingBuildProgress[]>`
+            SELECT
+                COUNT(*)::int AS total,
+                COUNT(*) FILTER (WHERE ${pendingFor(targetSpecId)})::int AS pending,
+                COUNT(*) FILTER (WHERE ${pendingFor(targetSpecId)} AND COALESCE(s.attempt, 0) > 0)::int AS failing
+            FROM (
+                SELECT v.id, ${SOURCE_VERSION_SQL} AS new_version
+                FROM vocab v
+                LEFT JOIN text_target tt ON tt.vocab_id = v.id
+                GROUP BY v.id, v.updated_at
+            ) cv
+            LEFT JOIN vocab_embedding_state s ON s.vocab_id = cv.id
+        `;
+        return progress;
     }
 
     /** Loads the text needed to build the embedding input for already-leased rows. */

@@ -3,7 +3,7 @@ import { ExamJobStatusDto } from '../../vocab-trainer/dto/exam-job-status.dto';
 
 type BullJobState = 'completed' | 'failed' | 'delayed' | 'active' | 'waiting' | 'paused' | 'stuck';
 
-const GENERATION_QUEUES: ReadonlySet<VocabTrainerQueueName> = new Set(['multiple-choice-generation', 'fill-in-blank-choice-generation']);
+const GENERATION_QUEUES: ReadonlySet<VocabTrainerQueueName> = new Set(['multiple-choice-generation', 'fill-in-blank-choice-generation', 'dialogue-generation']);
 
 export interface ExamJobSnapshot {
     jobId: string;

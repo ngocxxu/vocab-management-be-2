@@ -1,4 +1,5 @@
-import { EMBEDDING_SPEC_ID } from '@/domains/ai/constants';
+import { EMBEDDING_MODELS, embeddingSpecId } from '@/domains/ai/constants';
+import { EmbeddingModelStateService, type EmbeddingModelState } from '@/domains/ai/services/embedding-model-state.service';
 import { isAiRateLimitError } from '@/domains/ai/utils/ai-rate-limit.util';
 import { captureSentryException, LoggerService } from '@/shared';
 import { Injectable, OnModuleDestroy } from '@nestjs/common';
@@ -7,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { EmbeddingProvider } from '../../ai/providers/embedding.provider';
 import { ClaimedVocab, VocabEmbeddingRepository } from '../repositories';
 import { buildEmbeddingText } from '../utils/build-embedding-text.util';
+import { planEmbedding } from '../utils/embedding-plan.util';
 import { toVocabPointId } from '../utils/vocab-point-id.util';
 import { QdrantService } from './qdrant.service';
 
@@ -26,6 +28,21 @@ const WORKER_CONFIG = {
     maxTextLength: 6_000,
 };
 
+/** The two models of one tick, with the spec ids the rows are stored under. Read once per tick. */
+interface TickModels {
+    state: EmbeddingModelState;
+    servingSpecId: string;
+    targetSpecId: string;
+}
+
+/** What one claimed batch did. `aborted` means a rate limit or an open breaker stopped it early. */
+interface BatchResult {
+    claimed: number;
+    aborted: boolean;
+}
+
+type ItemOutcome = 'embedded' | 'skipped' | 'failed' | 'aborted';
+
 @Injectable()
 export class VocabEmbeddingWorkerService implements OnModuleDestroy {
     // HOSTNAME is the pod name, so two replicas never share a lease owner id.
@@ -39,6 +56,7 @@ export class VocabEmbeddingWorkerService implements OnModuleDestroy {
         private readonly embeddingProvider: EmbeddingProvider,
         private readonly qdrantService: QdrantService,
         private readonly logger: LoggerService,
+        private readonly embeddingModels: EmbeddingModelStateService,
     ) {}
 
     @Interval('vocab-embedding-worker', WORKER_CONFIG.intervalMs)
@@ -85,9 +103,12 @@ export class VocabEmbeddingWorkerService implements OnModuleDestroy {
         }
         this.processing = true;
         try {
+            // One read per tick: every row in this tick is embedded under the same pair of models.
+            const models = toTickModels(await this.embeddingModels.getState());
             await this.pruneDeleted();
             await this.repository.seedMissingState(WORKER_CONFIG.seedBatchSize);
-            await this.embedDueBatch();
+            const batch = await this.embedDueBatch(models);
+            await this.advanceBuild(models, batch);
         } finally {
             this.processing = false;
         }
@@ -96,6 +117,7 @@ export class VocabEmbeddingWorkerService implements OnModuleDestroy {
     /**
      * State rows outlive their vocab on purpose (no FK), so a deleted vocab leaves
      * a tombstone this anti-join finds in milliseconds — no Qdrant scroll needed.
+     * Its point is removed from every registry collection, not only the one being built.
      */
     private async pruneDeleted(): Promise<void> {
         const orphanIds = await this.repository.findOrphans(WORKER_CONFIG.orphanBatchSize);
@@ -103,29 +125,34 @@ export class VocabEmbeddingWorkerService implements OnModuleDestroy {
             return;
         }
 
-        await this.qdrantService.deleteByIds(orphanIds.map(toVocabPointId));
+        const pointIds = orphanIds.map(toVocabPointId);
+        for (const spec of EMBEDDING_MODELS) {
+            await this.qdrantService.deleteByIds(spec, pointIds);
+        }
         await this.repository.deleteState(orphanIds);
         this.logger.info(`Vocab embedding worker: pruned ${orphanIds.length} orphaned points`);
     }
 
-    private async embedDueBatch(): Promise<void> {
-        const claimed = await this.repository.claimDue(WORKER_CONFIG.batchSize, this.instanceId, EMBEDDING_SPEC_ID);
+    private async embedDueBatch(models: TickModels): Promise<BatchResult> {
+        const claimed = await this.repository.claimDue(WORKER_CONFIG.batchSize, this.instanceId, models.targetSpecId);
         if (claimed.length === 0) {
-            return;
+            return { claimed: 0, aborted: false };
         }
 
         let embedded = 0;
         let skipped = 0;
+        let aborted = false;
 
         for (let index = 0; index < claimed.length; index += 1) {
             const vocab = claimed[index];
 
             if (this.stopped) {
                 await this.repository.releaseLease(claimed.slice(index).map((row) => row.vocabId));
+                aborted = true;
                 break;
             }
 
-            const outcome = await this.processOne(vocab);
+            const outcome = await this.processOne(vocab, models);
 
             if (outcome === 'embedded') {
                 embedded += 1;
@@ -134,6 +161,7 @@ export class VocabEmbeddingWorkerService implements OnModuleDestroy {
             } else if (outcome === 'aborted') {
                 // Rate limited or breaker open: hand the rest back so a later tick retries.
                 await this.repository.releaseLease(claimed.slice(index + 1).map((row) => row.vocabId));
+                aborted = true;
                 break;
             }
         }
@@ -141,39 +169,76 @@ export class VocabEmbeddingWorkerService implements OnModuleDestroy {
         if (embedded > 0 || skipped > 0) {
             this.logger.info(`Vocab embedding worker: embedded ${embedded}, skipped ${skipped} of ${claimed.length} claimed`);
         }
+        return { claimed: claimed.length, aborted };
     }
 
-    private async processOne(vocab: ClaimedVocab): Promise<'embedded' | 'skipped' | 'failed' | 'aborted'> {
+    /**
+     * Moves a build forward. A full batch that ran clean means more rows are probably due, so the next tick comes soon. A short batch
+     * means the queue is nearly empty, which is the moment to check whether every row is built. Only when nothing is pending does the
+     * target become the serving model. A rate limit leaves the check for a later tick.
+     */
+    private async advanceBuild(models: TickModels, batch: BatchResult): Promise<void> {
+        if (models.servingSpecId === models.targetSpecId || batch.aborted) {
+            return;
+        }
+
+        if (batch.claimed === WORKER_CONFIG.batchSize) {
+            this.requestWake();
+            return;
+        }
+
+        const progress = await this.repository.countBuildProgress(models.targetSpecId);
+        if (progress.pending > 0) {
+            return;
+        }
+
+        const promoted = await this.embeddingModels.promote(models.state);
+        if (promoted) {
+            this.logger.info(`Vocab embedding worker: build finished, ${models.state.target.key} now serves search`);
+        }
+    }
+
+    private async processOne(vocab: ClaimedVocab, models: TickModels): Promise<ItemOutcome> {
         try {
             const text = buildEmbeddingText(vocab.textSource, vocab.textTargets).normalize('NFC');
 
-            // Empty text can never embed. Record the version so it stops being due
-            // instead of failing forever behind exponential backoff.
+            // Empty text can never embed. Remove any point it had, so search cannot return it, then record the version so the row
+            // stops being due instead of failing forever behind exponential backoff.
             if (text.length === 0) {
-                await this.repository.markUnchanged(vocab.vocabId, vocab.sourceVersion, EMBEDDING_SPEC_ID);
+                await this.removePoints(vocab.vocabId);
+                await this.repository.markEmptied(vocab.vocabId, vocab.sourceVersion, models.targetSpecId);
                 return 'skipped';
             }
 
             const truncated = text.slice(0, WORKER_CONFIG.maxTextLength);
             const hash = createHash('sha256').update(truncated).digest('hex');
+            const plan = planEmbedding(
+                { textHash: hash, contentHash: vocab.contentHash, embeddingSpec: vocab.embeddingSpec },
+                { servingSpecId: models.servingSpecId, targetSpecId: models.targetSpecId },
+            );
 
-            // Exact gate: skip only when NEITHER the text NOR the embedding model
-            // changed. A model change (EMBEDDING_SPEC_ID mismatch) forces a
-            // re-embed even though the text hash is identical, since the vector
-            // space itself is different.
-            if (hash === vocab.contentHash && vocab.embeddingSpec === EMBEDDING_SPEC_ID) {
-                await this.repository.markUnchanged(vocab.vocabId, vocab.sourceVersion, EMBEDDING_SPEC_ID);
+            // Skip only when neither the text nor the target model changed. A moved folder is a payload field, so it is written in
+            // place, with no embedding call.
+            if (plan.action === 'skip') {
+                await this.syncFolder(vocab, models);
+                await this.repository.markUnchanged(vocab.vocabId, vocab.sourceVersion, models.targetSpecId);
                 return 'skipped';
             }
 
-            const vector = await this.embeddingProvider.embed(truncated, 'RETRIEVAL_DOCUMENT');
-            await this.qdrantService.upsert(toVocabPointId(vocab.vocabId), vector, {
-                vocabId: vocab.vocabId,
-                userId: vocab.userId,
-                languageFolderId: vocab.languageFolderId,
-            });
+            // Embed every model this row needs before the first write. A failure then leaves no half-written row, and the row stays due.
+            const servingVector = plan.embedServing ? await this.embeddingProvider.embed(truncated, 'RETRIEVAL_DOCUMENT', models.state.serving) : undefined;
+            const targetVector = plan.embedTarget ? await this.embeddingProvider.embed(truncated, 'RETRIEVAL_DOCUMENT', models.state.target) : undefined;
 
-            await this.repository.markEmbedded(vocab.vocabId, vocab.sourceVersion, hash, EMBEDDING_SPEC_ID);
+            const pointId = toVocabPointId(vocab.vocabId);
+            const payload = { vocabId: vocab.vocabId, userId: vocab.userId, languageFolderId: vocab.languageFolderId };
+            if (servingVector) {
+                await this.qdrantService.upsert(models.state.serving, pointId, servingVector, payload);
+            }
+            if (targetVector) {
+                await this.qdrantService.upsert(models.state.target, pointId, targetVector, payload);
+            }
+
+            await this.repository.markEmbedded(vocab.vocabId, vocab.sourceVersion, hash, models.targetSpecId);
             await sleep(WORKER_CONFIG.perItemDelayMs);
             return 'embedded';
         } catch (error) {
@@ -190,6 +255,36 @@ export class VocabEmbeddingWorkerService implements OnModuleDestroy {
             return 'failed';
         }
     }
+
+    /**
+     * Writes the current folder into the payload of each collection that holds the point. The vector stays, so no embedding call is
+     * spent. The target always holds the point, because the row is built under it. The serving point is updated too when it is another model.
+     */
+    private async syncFolder(vocab: ClaimedVocab, models: TickModels): Promise<void> {
+        const pointId = toVocabPointId(vocab.vocabId);
+        const payload = { languageFolderId: vocab.languageFolderId };
+
+        await this.qdrantService.setPayload(models.state.target, pointId, payload);
+        if (models.servingSpecId !== models.targetSpecId) {
+            await this.qdrantService.setPayload(models.state.serving, pointId, payload);
+        }
+    }
+
+    /** Deletes the vocab's point from every registry collection. Deleting a missing point is a no-op, so repeating this is safe. */
+    private async removePoints(vocabId: string): Promise<void> {
+        const pointId = toVocabPointId(vocabId);
+        for (const spec of EMBEDDING_MODELS) {
+            await this.qdrantService.deleteByIds(spec, [pointId]);
+        }
+    }
+}
+
+function toTickModels(state: EmbeddingModelState): TickModels {
+    return {
+        state,
+        servingSpecId: embeddingSpecId(state.serving),
+        targetSpecId: embeddingSpecId(state.target),
+    };
 }
 
 function toMessage(error: unknown): string {

@@ -109,6 +109,23 @@ describe('PrismaExceptionFilter', () => {
         );
     });
 
+    it('logs the request path without its query string', () => {
+        const logger = { logError: jest.fn(), logWarn: jest.fn() };
+        const filter = new PrismaExceptionFilter(logger as unknown as WinstonLogger);
+        const status = jest.fn().mockReturnValue({ json: jest.fn() });
+        const host = {
+            switchToHttp: () => ({
+                getResponse: () => ({ status }),
+                getRequest: () => ({ method: 'GET', originalUrl: '/api/v1/config/ai-tasks?days=7', requestId: 'r2' }),
+            }),
+        } as unknown as ArgumentsHost;
+        const err = new Prisma.PrismaClientKnownRequestError('x', { code: 'P2010', clientVersion: 'test', meta: {} });
+
+        filter.catch(err, host);
+
+        expect(logger.logError).toHaveBeenCalledWith('An unexpected database error occurred', expect.any(String), expect.objectContaining({ path: '/api/v1/config/ai-tasks' }));
+    });
+
     it('maps unknown Prisma code to 500', () => {
         const filter = createFilter();
         const { host, json, status } = createHost();

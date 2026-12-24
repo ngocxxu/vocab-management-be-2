@@ -25,7 +25,7 @@ describe('VocabService.update when the word changes folder', () => {
         languageFolderRepository = {
             findById: jest.fn().mockResolvedValue({ id: 'f2', userId: 'u1', sourceLanguageCode: 'en', targetLanguageCode: 'vi' }),
         };
-        service = new VocabService(repository as never, unused, unused, unused, unused, unused, unused, unused, unused, languageFolderRepository as never);
+        service = new VocabService(repository as never, unused, unused, unused, unused, unused, unused, unused, unused, languageFolderRepository as never, unused);
         jest.spyOn(service as never, 'buildResponse' as never).mockResolvedValue({ id: 'v1' } as never);
     });
 

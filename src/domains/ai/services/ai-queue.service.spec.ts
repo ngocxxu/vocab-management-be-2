@@ -39,6 +39,7 @@ describe('AiQueueService', () => {
             fillInBlankChoiceProducer as never,
             fillInBlankProducer as never,
             lock as never,
+            { getJob: jest.fn().mockResolvedValue(undefined) } as never,
         );
 
         return { service, lock, fillInBlankProducer, audioProducer, multipleChoiceProducer, fillInBlankChoiceProducer };

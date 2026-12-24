@@ -138,7 +138,7 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
         );
         fibProducer = { evaluateAnswers: jest.fn().mockResolvedValue({ jobId: 'bull-fib' }) };
         audioProducer = { queueAudioEvaluation: jest.fn().mockResolvedValue({ jobId: 'bull-audio' }) };
-        queue = new AiQueueService(audioProducer as never, unused, unused, fibProducer as never, lock);
+        queue = new AiQueueService(audioProducer as never, unused, unused, fibProducer as never, lock, unused);
         regrade = new VocabTrainerRegradeService(repository, {
             queueRegrade: async (params: Parameters<AiQueueService['queueRegrade']>[0]) => queue.queueRegrade(params),
         } as never);

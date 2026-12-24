@@ -1,5 +1,7 @@
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
 import { captureSentryException } from '@/shared/utils/sentry.util';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'crypto';
 import CircuitBreaker from 'opossum';
@@ -41,15 +43,17 @@ interface CachedToken {
 
 @Injectable()
 export class Auth0ManagementService {
-    private readonly logger = new Logger(Auth0ManagementService.name);
     private readonly breaker: CircuitBreaker<[() => Promise<unknown>], unknown>;
     private token?: CachedToken;
     private tokenRequest?: Promise<string>;
 
-    public constructor(private readonly configService: ConfigService) {
+    public constructor(
+        private readonly configService: ConfigService,
+        private readonly logger: LoggerService,
+    ) {
         this.breaker = new CircuitBreaker(async (call: () => Promise<unknown>): Promise<unknown> => call(), BREAKER_OPTIONS);
         this.breaker.on('open', () => this.logger.warn('Auth0 Management circuit opened, failing fast until it half-opens'));
-        this.breaker.on('close', () => this.logger.log('Auth0 Management circuit closed'));
+        this.breaker.on('close', () => this.logger.info('Auth0 Management circuit closed'));
     }
 
     /** Deletes one Auth0 user by its `user_id` (the token `sub`). A user that is already gone counts as deleted. */
@@ -165,8 +169,7 @@ export class Auth0ManagementService {
             try {
                 await this.deleteUser(subject);
             } catch (error: unknown) {
-                const reason = error instanceof Error ? error.message : 'unknown error';
-                this.logger.warn(`Auth0 account for user ${userId} could not be deleted: ${reason}`);
+                this.logger.warn(`Auth0 account for user ${userId} could not be deleted: ${describeError(error)}`);
                 captureSentryException(error, { tags: { area: 'auth0_delete' }, contexts: { auth0Cleanup: { userId, subject } } });
             }
         }

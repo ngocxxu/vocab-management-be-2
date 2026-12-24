@@ -1,3 +1,4 @@
+import type { AiCallOptions } from '../providers/ai-provider.interface';
 import { captureSentryException } from '@/shared';
 import type { Job } from 'bull';
 import { VOCAB_TRAINER_AI_CONFIG } from '../constants/vocab-trainer-job.constants';
@@ -68,18 +69,38 @@ export interface AiCallTrace {
     attempt: number;
 }
 
-// ponytail: Promise.race cannot cancel the underlying request; it keeps running and its result is ignored.
-export async function withAiCallTimeout<T>(promise: Promise<T>, label: string, timeoutMs = VOCAB_TRAINER_AI_CONFIG.AI_CALL_TIMEOUT_SECONDS * 1000): Promise<T> {
+/**
+ * Runs one AI call under a deadline. At the deadline the call's signal is aborted with the timeout error, so the HTTP request
+ * stops instead of running on and being thrown away. The caller gets the timeout error at the same moment.
+ */
+export async function withAiCallTimeout<T>(
+    run: (call: AiCallOptions) => Promise<T>,
+    label: string,
+    timeoutMs = VOCAB_TRAINER_AI_CONFIG.AI_CALL_TIMEOUT_SECONDS * 1000,
+): Promise<T> {
+    const controller = new AbortController();
+    const timeoutError = new AiCallTimeoutError(label, timeoutMs);
     let timer: NodeJS.Timeout | undefined;
     const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new AiCallTimeoutError(label, timeoutMs)), timeoutMs);
+        timer = setTimeout(() => {
+            controller.abort(timeoutError);
+            reject(timeoutError);
+        }, timeoutMs);
     });
 
     try {
-        return await Promise.race([promise, timeout]);
+        return await Promise.race([run({ signal: controller.signal, timeoutMs }), timeout]);
     } finally {
         clearTimeout(timer);
     }
+}
+
+/**
+ * Milliseconds left in a job's time budget. The AI steps of one job share that budget, so each step is capped by what is left.
+ * Never negative.
+ */
+export function remainingJobBudgetMs(jobStartedAtMs: number, jobBudgetMs: number, nowMs: number = Date.now()): number {
+    return Math.max(0, jobBudgetMs - (nowMs - jobStartedAtMs));
 }
 
 export interface AiJobFailure {

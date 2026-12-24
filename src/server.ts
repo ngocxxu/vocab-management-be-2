@@ -18,7 +18,7 @@ import { ApplicationModule } from './app/application.module';
 import { HttpExceptionFilter, PrismaExceptionFilter } from './common/filters';
 import { buildHttpErrorBody } from './common/http/error-response.util';
 import { WinstonLogger } from './common/logger/winston.logger';
-import { SharedModule, LogInterceptor, RedisIoAdapter, createBasicAuthMiddleware } from './shared';
+import { SharedModule, LogInterceptor, LoggerService, RedisIoAdapter, createBasicAuthMiddleware } from './shared';
 
 const API_DEFAULT_PORT = 3002;
 const API_DEFAULT_PREFIX = '/api/v1/';
@@ -177,7 +177,7 @@ async function bootstrap(): Promise<void> {
     app.useLogger(winstonLogger);
 
     // Rooms and emits go through Redis so every pod can reach every socket (two replicas).
-    const redisIoAdapter = new RedisIoAdapter(app);
+    const redisIoAdapter = new RedisIoAdapter(app, app.get(LoggerService));
     redisIoAdapter.connectToRedis();
     app.useWebSocketAdapter(redisIoAdapter);
 

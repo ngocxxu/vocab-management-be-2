@@ -1,11 +1,15 @@
+import type { AiCallOptions } from '../providers/ai-provider.interface';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
 import { DEFAULT_APP_LOCALE, LOCALE_LANGUAGE_NAMES } from '@/shared/utils/locale.util';
-import { Injectable, Logger } from '@nestjs/common';
-import { AiProviderFactory } from '../providers/ai-provider.factory';
+import { Injectable } from '@nestjs/common';
+import { AI_TASK } from '../constants/ai-task.constant';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
 import { EvaluateTranslationParams } from '../utils/ai-service-types.util';
 import { AI_CONFIG } from '../utils/const.util';
 import { EvaluationResult } from '../utils/type.util';
 import { AiLanguageNameService } from './ai-language-name.service';
+import { AiTaskRunner } from './ai-task-runner.service';
 
 type EvaluationScores = EvaluationResult['scores'];
 
@@ -39,14 +43,13 @@ export function computeOverallScore(scores: EvaluationScores | undefined): numbe
 
 @Injectable()
 export class AiTranslationEvaluationService {
-    private readonly logger = new Logger(AiTranslationEvaluationService.name);
-
     public constructor(
-        private readonly providerFactory: AiProviderFactory,
+        private readonly aiTaskRunner: AiTaskRunner,
         private readonly languageNameService: AiLanguageNameService,
+        private readonly logger: LoggerService,
     ) {}
 
-    public async evaluateTranslation(params: EvaluateTranslationParams): Promise<EvaluationResult> {
+    public async evaluateTranslation(params: EvaluateTranslationParams, call: AiCallOptions = {}): Promise<EvaluationResult> {
         const {
             targetDialogue,
             transcript,
@@ -125,18 +128,20 @@ Required source words (or synonyms) that MUST be used: ${sourceWordsList}
 ${context ? `Context: ${context}` : ''}
             `;
 
-            const provider = await this.providerFactory.getProvider(userId);
-            const text = await provider.generateContent(prompt, userId, { json: true });
+            const text = await this.aiTaskRunner.run(AI_TASK.TRANSLATION_EVALUATION, userId, call, async ({ provider, options }) =>
+                provider.generateContent(prompt, userId, { json: true, ...options }),
+            );
 
             const parsed = parseJsonOrThrow<EvaluationResult>(text);
             return { ...parsed, overallScore: computeOverallScore(parsed.scores) };
         } catch (error) {
-            this.logger.error(`Error evaluating translation (attempt ${retryCount + 1}):`, error);
+            this.logger.error(`Error evaluating translation (attempt ${retryCount + 1}): ${describeError(error)}`);
 
-            if (retryCount < AI_CONFIG.maxRetries) {
+            // A call whose caller already gave up is not retried.
+            if (retryCount < AI_CONFIG.maxRetries && !call.signal?.aborted) {
                 this.logger.warn('Retrying translation evaluation...');
                 await new Promise((resolve) => setTimeout(resolve, AI_CONFIG.retryDelayMs * (retryCount + 1)));
-                return this.evaluateTranslation({ ...params, retryCount: retryCount + 1 });
+                return this.evaluateTranslation({ ...params, retryCount: retryCount + 1 }, call);
             }
 
             throw error;

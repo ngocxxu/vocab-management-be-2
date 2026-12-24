@@ -1,11 +1,20 @@
+import type { LoggerService } from '@/shared/services/logger.service';
 import { AiSubjectService } from './ai-subject.service';
 
+// Stands in for AiTaskRunner: runs the call on the given provider, with no task override.
+const runnerFor = (provider: object) => ({
+    run: async (_task: unknown, _userId: unknown, _call: unknown, invoke: (target: unknown) => Promise<unknown>) => {
+        const result = await invoke({ provider, options: {}, model: 'test-model' });
+        return result;
+    },
+});
+
 describe('AiSubjectService', () => {
+    const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as LoggerService;
+
     const build = (reply: string) => {
         const generateContent = jest.fn().mockResolvedValue(reply);
-        const providerFactory = { getProvider: jest.fn().mockResolvedValue({ generateContent }) };
-
-        return { service: new AiSubjectService(providerFactory as never), generateContent };
+        return { service: new AiSubjectService(runnerFor({ generateContent }) as never, logger), generateContent };
     };
 
     it('asks the provider for JSON mode and returns the suggested subjects', async () => {

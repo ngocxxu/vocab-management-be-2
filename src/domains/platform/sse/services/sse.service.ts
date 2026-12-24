@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Injectable } from '@nestjs/common';
 import { IncomingMessage } from 'http';
 
 export interface SSEConnection {
@@ -9,8 +11,9 @@ export interface SSEConnection {
 
 @Injectable()
 export class SSEService {
-    private readonly logger = new Logger(SSEService.name);
     private readonly connections = new Map<string, SSEConnection>();
+
+    public constructor(private readonly logger: LoggerService) {}
 
     /**
      * Add a new SSE connection for a user
@@ -28,7 +31,7 @@ export class SSEService {
         };
 
         this.connections.set(userId, connection);
-        this.logger.log(`SSE connection established for user: ${userId}`);
+        this.logger.info(`SSE connection established for user: ${userId}`);
     }
 
     /**
@@ -39,7 +42,7 @@ export class SSEService {
         const connection = this.connections.get(userId);
         if (connection) {
             this.connections.delete(userId);
-            this.logger.log(`SSE connection removed for user: ${userId}`);
+            this.logger.info(`SSE connection removed for user: ${userId}`);
         }
     }
 
@@ -63,7 +66,7 @@ export class SSEService {
             this.logger.debug(`Event sent to user: ${userId}`);
             return true;
         } catch (error) {
-            this.logger.error(`Failed to send event to user ${userId}:`, error);
+            this.logger.error(`Failed to send event to user ${userId}: ${describeError(error)}`);
             this.removeConnection(userId);
             return false;
         }
@@ -77,7 +80,7 @@ export class SSEService {
     public sendToUsers(userIds: string[], event: Record<string, unknown>): void {
         const results = userIds.map((userId) => this.sendToUser(userId, event));
         const successCount = results.filter((result) => result).length;
-        this.logger.log(`Event sent to ${successCount}/${userIds.length} users`);
+        this.logger.info(`Event sent to ${successCount}/${userIds.length} users`);
     }
 
     /**
@@ -126,7 +129,7 @@ export class SSEService {
         deadConnections.forEach((userId) => this.removeConnection(userId));
 
         if (deadConnections.length > 0) {
-            this.logger.log(`Cleaned up ${deadConnections.length} dead connections`);
+            this.logger.info(`Cleaned up ${deadConnections.length} dead connections`);
         }
     }
 }

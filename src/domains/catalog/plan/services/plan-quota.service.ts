@@ -1,6 +1,7 @@
+import { LoggerService } from '@/shared/services/logger.service';
 import { RedisService } from '@/shared/services/redis.service';
 import { RedisKeyManager } from '@/shared/utils/redis-key.util';
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { UserRole } from '@prisma/client';
 import { LanguageFolderRepository } from '../../language-folder/repositories';
 import { SubjectRepository } from '../../subject/repositories';
@@ -22,8 +23,6 @@ type TQuotaCheck = (userId: string, limit: number, role: UserRole) => Promise<vo
 
 @Injectable()
 export class PlanQuotaService {
-    private readonly logger = new Logger(PlanQuotaService.name);
-
     // One handler per resource: an unknown resource is a type error, never a silent fall-through to another quota.
     private readonly quotaChecks: Record<CreationResource, TQuotaCheck> = {
         vocab: async (userId, limit, role) => this.assertVocabDailyQuota(userId, limit, role),
@@ -36,6 +35,7 @@ export class PlanQuotaService {
         private readonly subjectRepository: SubjectRepository,
         private readonly redisService: RedisService,
         private readonly planRepository: PlanRepository,
+        private readonly logger: LoggerService,
     ) {}
 
     /**

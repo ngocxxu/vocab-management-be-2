@@ -1,15 +1,20 @@
-import { Injectable, Logger } from '@nestjs/common';
+import type { AiCallOptions } from '../providers/ai-provider.interface';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Injectable } from '@nestjs/common';
 import axios from 'axios';
-import { AiProviderFactory } from '../providers/ai-provider.factory';
+import { AI_TASK } from '../constants/ai-task.constant';
 import { AI_CONFIG } from '../utils/const.util';
+import { AiTaskRunner } from './ai-task-runner.service';
 
 @Injectable()
 export class AiAudioService {
-    private readonly logger = new Logger(AiAudioService.name);
+    public constructor(
+        private readonly aiTaskRunner: AiTaskRunner,
+        private readonly logger: LoggerService,
+    ) {}
 
-    public constructor(private readonly providerFactory: AiProviderFactory) {}
-
-    public async downloadAudioFromCloudinary(fileId: string): Promise<Buffer> {
+    public async downloadAudioFromCloudinary(fileId: string, call: AiCallOptions = {}): Promise<Buffer> {
         try {
             const cloudinaryUrl = process.env.CLOUDINARY_URL;
             if (!cloudinaryUrl) {
@@ -26,29 +31,36 @@ export class AiAudioService {
 
             const response = await axios.get(url, {
                 responseType: 'arraybuffer',
+                signal: call.signal,
             });
 
             return Buffer.from(response.data);
         } catch (error) {
-            this.logger.error(`Failed to download audio from Cloudinary: ${error}`);
+            this.logger.error(`Failed to download audio from Cloudinary: ${describeError(error)}`);
             throw new Error(`Failed to download audio: ${error instanceof Error ? error.message : String(error)}`);
         }
     }
 
-    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string, retryCount = 0): Promise<string> {
-        try {
-            const provider = await this.providerFactory.getAudioProvider(userId);
-            return await provider.transcribeAudio(audioBuffer, mimeType, sourceLanguage, userId);
-        } catch (error) {
-            this.logger.error(`Error transcribing audio (attempt ${retryCount + 1}):`, error);
+    /**
+     * Transcribes with the audio task's provider and model. A call that was cancelled or timed out is not retried:
+     * its caller has already given up.
+     */
+    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, sourceLanguage: string, userId?: string, call: AiCallOptions = {}): Promise<string> {
+        for (let attempt = 0; ; attempt += 1) {
+            try {
+                return await this.aiTaskRunner.run(AI_TASK.AUDIO_TRANSCRIPTION, userId, call, async ({ provider, options }) =>
+                    provider.transcribeAudio(audioBuffer, mimeType, sourceLanguage, userId, options),
+                );
+            } catch (error) {
+                this.logger.error(`Error transcribing audio (attempt ${attempt + 1}): ${describeError(error)}`);
 
-            if (retryCount < AI_CONFIG.maxRetries) {
+                if (attempt >= AI_CONFIG.maxRetries || call.signal?.aborted) {
+                    throw error;
+                }
+
                 this.logger.warn('Retrying audio transcription...');
-                await new Promise((resolve) => setTimeout(resolve, AI_CONFIG.retryDelayMs * (retryCount + 1)));
-                return this.transcribeAudio(audioBuffer, mimeType, sourceLanguage, userId, retryCount + 1);
+                await new Promise((resolve) => setTimeout(resolve, AI_CONFIG.retryDelayMs * (attempt + 1)));
             }
-
-            throw error;
         }
     }
 }

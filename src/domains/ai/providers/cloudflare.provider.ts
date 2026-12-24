@@ -1,10 +1,12 @@
 import { ConfigService } from '@/domains/platform/config/services';
-import { Injectable, Logger } from '@nestjs/common';
+import { LoggerService } from '@/shared/services/logger.service';
+import { describeError } from '@/shared/utils/error-description.util';
+import { Injectable } from '@nestjs/common';
 import axios, { AxiosError } from 'axios';
 import { readChatModel } from '../utils/chat-model.util';
 import { CLOUDFLARE_AI_MODEL_TIER } from '../utils/cloudflare-models.const';
 import { CloudflareChatResult, readCloudflareReply } from '../utils/cloudflare-reply.util';
-import { ChatHistoryMessage, ChatParams, ChatResponse, GenerateContentOptions, IAiProvider } from './ai-provider.interface';
+import { ChatHistoryMessage, ChatParams, ChatResponse, GenerateContentOptions, IAiProvider, TranscribeOptions } from './ai-provider.interface';
 import { OpenAiCompatibleProvider } from './openai-compatible.provider';
 
 type CloudflareApiResponse<T> = {
@@ -15,12 +17,14 @@ type CloudflareApiResponse<T> = {
 
 @Injectable()
 export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiProvider {
-    protected readonly logger = new Logger(CloudflareProvider.name);
     protected readonly apiKey: string;
     protected readonly chatUrl = '';
     private readonly baseUrl: string;
 
-    public constructor(private readonly configService: ConfigService) {
+    public constructor(
+        private readonly configService: ConfigService,
+        protected readonly logger: LoggerService,
+    ) {
         super();
         const apiKey = process.env.CLOUDFLARE_AI_API_KEY;
         const accountId = process.env.CLOUDFLARE_ACCOUNT_ID;
@@ -31,15 +35,14 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
     }
 
     public override async chat(params: ChatParams): Promise<ChatResponse> {
-        const modelName = await this.getChatModelName();
+        const modelName = params.model ?? (await this.getChatModelName());
         const url = `${this.baseUrl}/${modelName}`;
         const messages = this.buildOpenAiMessages(params.systemPrompt, params.history);
         const body = this.buildChatBody(modelName, messages, params);
 
         try {
-            const response = await this.postGuarded<CloudflareApiResponse<CloudflareChatResult>>(url, body, {
+            const response = await this.postGuarded<CloudflareApiResponse<CloudflareChatResult>>(url, body, params, {
                 headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
-                signal: params.signal,
             });
 
             const reply = readCloudflareReply(response.data.result);
@@ -65,18 +68,16 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
     // Replies are still parsed with parseJsonOrThrow as a safety net.
     public async generateContent(prompt: string, userId?: string, options?: GenerateContentOptions): Promise<string> {
         if (options?.audioBuffer && options?.audioMimeType) {
-            return this.transcribeAudio(options.audioBuffer, options.audioMimeType, '', userId);
+            return this.transcribeAudio(options.audioBuffer, options.audioMimeType, '', userId, { signal: options.signal, timeoutMs: options.timeoutMs });
         }
 
-        const modelName = await this.getModelName(userId);
+        const modelName = options?.model ?? (await this.getModelName(userId));
         const url = `${this.baseUrl}/${modelName}`;
 
         try {
-            const response = await this.postGuarded<CloudflareApiResponse<CloudflareChatResult>>(
-                url,
-                { messages: [{ role: 'user', content: prompt }] },
-                { headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' }, signal: options?.signal },
-            );
+            const response = await this.postGuarded<CloudflareApiResponse<CloudflareChatResult>>(url, { messages: [{ role: 'user', content: prompt }] }, options ?? {}, {
+                headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': 'application/json' },
+            });
 
             const reply = readCloudflareReply(response.data.result);
 
@@ -96,12 +97,12 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
         }
     }
 
-    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, _sourceLanguage: string, userId?: string): Promise<string> {
-        const modelName = await this.getAudioModelName(userId);
+    public async transcribeAudio(audioBuffer: Buffer, mimeType: string, _sourceLanguage: string, userId?: string, options?: TranscribeOptions): Promise<string> {
+        const modelName = options?.model ?? (await this.getAudioModelName(userId));
         const url = `${this.baseUrl}/${modelName}`;
 
         try {
-            const response = await this.postGuarded<CloudflareApiResponse<{ text?: string }>>(url, audioBuffer, {
+            const response = await this.postGuarded<CloudflareApiResponse<{ text?: string }>>(url, audioBuffer, options ?? {}, {
                 headers: { Authorization: `Bearer ${this.apiKey}`, 'Content-Type': mimeType },
             });
 
@@ -121,8 +122,7 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
     public async getModelName(userId?: string): Promise<string> {
         const configValue = await this.configService.getConfig(userId || null, 'ai.model');
         if (configValue && typeof configValue === 'string') return configValue;
-        const models = CLOUDFLARE_AI_MODEL_TIER.TEXT_GENERATION;
-        return models[Math.floor(Math.random() * models.length)];
+        return CLOUDFLARE_AI_MODEL_TIER.TEXT_GENERATION[0];
     }
 
     public async getChatModelName(userId?: string): Promise<string> {
@@ -132,8 +132,8 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
     public async getAudioModelName(userId?: string): Promise<string> {
         const configValue = await this.configService.getConfig(userId || null, 'ai.audio.model');
         if (configValue && typeof configValue === 'string') return configValue;
-        const models = CLOUDFLARE_AI_MODEL_TIER.AUDIO_TRANSCRIPTION;
-        return models[Math.floor(Math.random() * models.length)];
+        // Fixed default. The old random pick changed the model on every call, so no one could tell which model graded a result.
+        return CLOUDFLARE_AI_MODEL_TIER.AUDIO_TRANSCRIPTION[0];
     }
 
     // Cloudflare Workers AI: content must be string (no null)
@@ -158,7 +158,7 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
             const axiosError = error as AxiosError<{ errors?: Array<{ message?: string; code?: number }> }>;
             const statusCode = axiosError.response?.status;
             const errors = axiosError.response?.data?.errors;
-            const errMsg = errors?.[0]?.message ?? '';
+            const errCode = errors?.[0]?.code ?? 'none';
 
             let errorMessage = `Cloudflare AI ${operation} failed`;
             if (statusCode === 401) {
@@ -166,14 +166,14 @@ export class CloudflareProvider extends OpenAiCompatibleProvider implements IAiP
             } else if (statusCode === 429) {
                 errorMessage = 'Cloudflare AI: Rate limit exceeded. Please try again later.';
             } else if (statusCode === 400) {
-                errorMessage = `Cloudflare AI: Bad request. ${errMsg}`;
+                errorMessage = 'Cloudflare AI: Bad request.';
             } else if (statusCode) {
-                errorMessage = `Cloudflare AI: Request failed with status ${statusCode}. ${errMsg}`;
+                errorMessage = `Cloudflare AI: Request failed with status ${statusCode}.`;
             }
 
-            this.logger.error(errorMessage, { statusCode, errors, model: modelName, operation });
+            this.logger.error(`${errorMessage} statusCode=${statusCode ?? 'none'} code=${errCode} model=${modelName} operation=${operation}`);
         } else {
-            this.logger.error(`Cloudflare AI ${operation} error:`, error);
+            this.logger.error(`Cloudflare AI ${operation} error: ${describeError(error)}`);
         }
     }
 }

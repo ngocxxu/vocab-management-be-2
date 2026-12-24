@@ -1,3 +1,4 @@
+import type { LoggerService } from '@/shared/services/logger.service';
 import { captureSentryException } from '@/shared/utils/sentry.util';
 import { ConfigService } from '@nestjs/config';
 import { Auth0ManagementService } from './auth0-management.service';
@@ -5,6 +6,8 @@ import { Auth0ManagementService } from './auth0-management.service';
 jest.mock('@/shared/utils/sentry.util', () => ({ captureSentryException: jest.fn() }));
 
 const ISSUER = 'https://vocab-development.jp.auth0.com/';
+
+const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() } as unknown as LoggerService;
 
 type FetchCall = { url: string; init: RequestInit };
 
@@ -30,7 +33,7 @@ describe('Auth0ManagementService', () => {
             'auth0.passwordConnection': 'Username-Password-Authentication',
             ...overrides,
         };
-        return new Auth0ManagementService({ get: (key: string) => values[key] } as unknown as ConfigService);
+        return new Auth0ManagementService({ get: (key: string) => values[key] } as unknown as ConfigService, logger);
     };
 
     beforeEach(() => {
