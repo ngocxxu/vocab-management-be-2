@@ -7,6 +7,7 @@ import type { Job } from 'bull';
 import { NotificationGateway } from '../../platform/events/gateway/notification.gateway';
 import { EReminderType } from '../../reminder/utils';
 import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
+import { VOCAB_TRAINER_AI_CONFIG } from '../constants/vocab-trainer-job.constants';
 import { AiService } from '../services/ai.service';
 import { VocabTrainerJobLockService } from '../services/vocab-trainer-job-lock.service';
 import { classifyAiJobFailure, StaleAiJobError, withAiCallTimeout } from '../utils/ai-job.util';
@@ -42,7 +43,11 @@ export class MultipleChoiceGenerationProcessor {
 
             this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'generating');
 
-            const questions = await withAiCallTimeout(async (call) => this.aiService.generateMultipleChoiceQuestions(vocabList, userId, call), 'Multiple choice generation');
+            const questions = await withAiCallTimeout(
+                async (call) => this.aiService.generateMultipleChoiceQuestions(vocabList, userId, call),
+                'Multiple choice generation',
+                VOCAB_TRAINER_AI_CONFIG.MULTIPLE_CHOICE_CALL_TIMEOUT_SECONDS * 1000,
+            );
 
             await this.vocabTrainerRepository.updateVocabTrainerFields(vocabTrainerId, {
                 questionAnswers: questions.map((question) => ({
