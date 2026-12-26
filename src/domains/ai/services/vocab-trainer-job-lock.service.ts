@@ -8,8 +8,6 @@ import { AcquireResult, ActiveJobResponse, ActiveVocabTrainerJob, VocabTrainerJo
 export interface TrainerJobScope {
     trainerId: string;
     jobType: VocabTrainerJobType;
-    /** The job's user. Only the ownership check uses it, to honour a lock queued before the trainer-keyed lock existed. */
-    userId?: string;
 }
 
 /** The job types that exist, one per AI queue. Used to find every lock of a trainer. */
@@ -102,41 +100,30 @@ return 1
 
     public async isOwner(scope: TrainerJobScope, jobId: string, lockToken: string): Promise<boolean> {
         const current = await this.getActiveJob(scope);
-        if (current) {
-            return current.jobId === jobId && current.lockToken === lockToken;
-        }
-        return this.isLegacyOwner(scope, jobId, lockToken);
+        return current?.jobId === jobId && current.lockToken === lockToken;
     }
 
     /** Renews the lock and records the attempt and, for generation, the batch progress. */
     public async refreshLock(scope: TrainerJobScope, lockToken: string, attempt: number, progress?: { done: number; total: number }): Promise<boolean> {
-        const args = [String(VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS), String(attempt), progress ? JSON.stringify(progress) : ''];
-        const refreshed = await this.redisService.client.eval(VocabTrainerJobLockService.REFRESH_SCRIPT, 1, this.getLockKey(scope), lockToken, ...args);
-        if (Number(refreshed) === 1) {
-            return true;
-        }
-        if (!scope.userId) {
-            return false;
-        }
-        // A job queued before the switch holds the user's lock. Its token identifies the job, so the same script renews that lock.
-        const legacy = await this.redisService.client.eval(VocabTrainerJobLockService.REFRESH_SCRIPT, 1, this.getLegacyLockKey(scope.userId), lockToken, ...args);
-        return Number(legacy) === 1;
+        const result = await this.redisService.client.eval(
+            VocabTrainerJobLockService.REFRESH_SCRIPT,
+            1,
+            this.getLockKey(scope),
+            lockToken,
+            String(VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS),
+            String(attempt),
+            progress ? JSON.stringify(progress) : '',
+        );
+        return Number(result) === 1;
     }
 
     /** Renews the lock of a job that waits in the queue, so the lock does not expire while the job waits. */
     public async renewIfOwned(scope: TrainerJobScope, jobId: string): Promise<boolean> {
         const current = await this.getActiveJob(scope);
-        if (current) {
-            return current.jobId === jobId && (await this.redisService.client.expire(this.getLockKey(scope), VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS)) === 1;
-        }
-        if (!scope.userId) {
+        if (current?.jobId !== jobId) {
             return false;
         }
-        const legacy = await this.getLegacyJob(scope.userId);
-        if (!this.isSameJob(legacy, scope, jobId)) {
-            return false;
-        }
-        return (await this.redisService.client.expire(this.getLegacyLockKey(scope.userId), VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS)) === 1;
+        return (await this.redisService.client.expire(this.getLockKey(scope), VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS)) === 1;
     }
 
     public async releaseIfOwned(scope: TrainerJobScope, lockToken: string): Promise<boolean> {
@@ -156,32 +143,6 @@ return 1
 
     private getLockKey({ trainerId, jobType }: TrainerJobScope): string {
         return RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'trainer', trainerId, jobType);
-    }
-
-    /** The key used before the lock moved to trainer + type. Read only, by isLegacyOwner. */
-    private getLegacyLockKey(userId: string): string {
-        return RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'user', userId);
-    }
-
-    /**
-     * A job queued before the lock moved from user to trainer + type still holds the user's lock. Its ownership check
-     * honours that lock, so it is not discarded as stale during a deploy. Remove once the old queue has drained.
-     */
-    private async isLegacyOwner(scope: TrainerJobScope, jobId: string, lockToken: string): Promise<boolean> {
-        if (!scope.userId) {
-            return false;
-        }
-        const legacy = await this.getLegacyJob(scope.userId);
-        return this.isSameJob(legacy, scope, jobId) && legacy?.lockToken === lockToken;
-    }
-
-    private async getLegacyJob(userId: string): Promise<ActiveVocabTrainerJob | null> {
-        const raw = await this.redisService.client.get(this.getLegacyLockKey(userId));
-        return raw ? this.parseJob(raw) : null;
-    }
-
-    private isSameJob(job: ActiveVocabTrainerJob | null, scope: TrainerJobScope, jobId: string): boolean {
-        return job?.jobId === jobId && job.trainerId === scope.trainerId && job.jobType === scope.jobType;
     }
 
     private parseJob(raw: unknown): ActiveVocabTrainerJob {

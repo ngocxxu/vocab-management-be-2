@@ -2,12 +2,11 @@ import { RedisKeyManager, RedisPrefix } from '@/shared';
 import { VocabTrainerJobLockService } from './vocab-trainer-job-lock.service';
 
 const TRAINER_ID = 'trainer-1';
-const USER_ID = 'user-1';
 const JOB_ID = 'job-1';
 const TOKEN = 'token-1';
 
 const trainerKey = RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'trainer', TRAINER_ID, 'multiple-choice');
-const legacyKey = RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'user', USER_ID);
+const scope = { trainerId: TRAINER_ID, jobType: 'multiple-choice' as const };
 
 const lockPayload = (overrides: Record<string, unknown> = {}) =>
     JSON.stringify({
@@ -16,7 +15,7 @@ const lockPayload = (overrides: Record<string, unknown> = {}) =>
         queueName: 'multiple-choice-generation',
         trainerId: TRAINER_ID,
         jobType: 'multiple-choice',
-        userId: USER_ID,
+        userId: 'user-1',
         createdAt: new Date().toISOString(),
         attempt: 0,
         ...overrides,
@@ -41,8 +40,6 @@ function build(stored: Record<string, string>) {
 }
 
 describe('VocabTrainerJobLockService.isOwner', () => {
-    const scope = { trainerId: TRAINER_ID, jobType: 'multiple-choice' as const, userId: USER_ID };
-
     test('is true when the trainer lock holds this job and token', async () => {
         // Arrange
         const { service } = build({ [trainerKey]: lockPayload() });
@@ -59,93 +56,61 @@ describe('VocabTrainerJobLockService.isOwner', () => {
         expect(await service.isOwner(scope, JOB_ID, TOKEN)).toBe(false);
     });
 
-    test('honours the legacy user lock of a job queued before the switch', async () => {
-        // Arrange: no trainer lock, the job still holds the old user-keyed lock
-        const { service } = build({ [legacyKey]: lockPayload() });
-
-        // Act + Assert
-        expect(await service.isOwner(scope, JOB_ID, TOKEN)).toBe(true);
-    });
-
-    test('rejects a legacy lock with another token', async () => {
+    test('is false when the token does not match', async () => {
         // Arrange
-        const { service } = build({ [legacyKey]: lockPayload({ lockToken: 'other' }) });
+        const { service } = build({ [trainerKey]: lockPayload({ lockToken: 'other' }) });
 
         // Act + Assert
         expect(await service.isOwner(scope, JOB_ID, TOKEN)).toBe(false);
     });
 
-    test('rejects a legacy lock that belongs to another trainer', async () => {
+    test('is false when no lock is held', async () => {
         // Arrange
-        const { service } = build({ [legacyKey]: lockPayload({ trainerId: 'other-trainer' }) });
+        const { service } = build({});
 
         // Act + Assert
         expect(await service.isOwner(scope, JOB_ID, TOKEN)).toBe(false);
-    });
-
-    test('does not read the legacy key when the scope has no user', async () => {
-        // Arrange
-        const { service } = build({ [legacyKey]: lockPayload() });
-
-        // Act + Assert
-        expect(await service.isOwner({ trainerId: TRAINER_ID, jobType: 'multiple-choice' }, JOB_ID, TOKEN)).toBe(false);
     });
 });
 
-describe('VocabTrainerJobLockService.refreshLock (legacy lock)', () => {
-    const scope = { trainerId: TRAINER_ID, jobType: 'multiple-choice' as const, userId: USER_ID };
-
-    test('renews the legacy lock of a job queued before the switch', async () => {
-        // Arrange: no trainer lock, the user-keyed lock belongs to this job
-        const { service, client } = build({ [legacyKey]: lockPayload() });
+describe('VocabTrainerJobLockService.refreshLock', () => {
+    test('renews the trainer lock when the token matches', async () => {
+        // Arrange
+        const { service, client } = build({ [trainerKey]: lockPayload() });
 
         // Act
         const refreshed = await service.refreshLock(scope, TOKEN, 1, { done: 1, total: 3 });
 
         // Assert
         expect(refreshed).toBe(true);
-        expect(client.eval).toHaveBeenCalledWith(expect.any(String), 1, legacyKey, TOKEN, expect.any(String), '1', '{"done":1,"total":3}');
+        expect(client.eval).toHaveBeenCalledWith(expect.any(String), 1, trainerKey, TOKEN, expect.any(String), '1', '{"done":1,"total":3}');
     });
 
-    test('does not renew a legacy lock with another token', async () => {
+    test('does not renew a lock with another token', async () => {
         // Arrange
-        const { service } = build({ [legacyKey]: lockPayload({ lockToken: 'other' }) });
+        const { service } = build({ [trainerKey]: lockPayload() });
 
         // Act + Assert
-        expect(await service.refreshLock(scope, TOKEN, 1)).toBe(false);
-    });
-
-    test('does not try the legacy key when the scope has no user', async () => {
-        // Arrange
-        const { service, client } = build({ [legacyKey]: lockPayload() });
-
-        // Act
-        const refreshed = await service.refreshLock({ trainerId: TRAINER_ID, jobType: 'multiple-choice' }, TOKEN, 1);
-
-        // Assert
-        expect(refreshed).toBe(false);
-        expect(client.eval).toHaveBeenCalledTimes(1);
+        expect(await service.refreshLock(scope, 'other-token', 1)).toBe(false);
     });
 });
 
-describe('VocabTrainerJobLockService.renewIfOwned (legacy lock)', () => {
-    const scope = { trainerId: TRAINER_ID, jobType: 'multiple-choice' as const, userId: USER_ID };
-
-    test('extends the legacy lock of a job that waits in the queue', async () => {
+describe('VocabTrainerJobLockService.renewIfOwned', () => {
+    test('extends the trainer lock of a job that waits in the queue', async () => {
         // Arrange
-        const { service, client } = build({ [legacyKey]: lockPayload() });
+        const { service, client } = build({ [trainerKey]: lockPayload() });
 
         // Act
         const renewed = await service.renewIfOwned(scope, JOB_ID);
 
         // Assert
         expect(renewed).toBe(true);
-        expect(client.expire).toHaveBeenCalledWith(legacyKey, expect.any(Number));
+        expect(client.expire).toHaveBeenCalledWith(trainerKey, expect.any(Number));
     });
 
-    test('does not extend a legacy lock that belongs to another job', async () => {
+    test('does not extend a lock that belongs to another job', async () => {
         // Arrange
-        const { service, client } = build({ [legacyKey]: lockPayload({ jobId: 'other-job' }) });
+        const { service, client } = build({ [trainerKey]: lockPayload({ jobId: 'other-job' }) });
 
         // Act + Assert
         expect(await service.renewIfOwned(scope, JOB_ID)).toBe(false);

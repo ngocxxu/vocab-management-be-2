@@ -42,7 +42,7 @@ export class DialogueGenerationProcessor {
     public async processDialogueGeneration(job: Job<DialogueGenerationJobData>): Promise<object> {
         const { vocabTrainerId, targetLanguageWords, sourceLanguageWords, targetLanguageCode, sourceLanguageCode, userId, lockToken } = job.data;
         const jobId = String(job.id ?? '');
-        const scope = { trainerId: vocabTrainerId, jobType: 'audio-dialogue' as const, userId };
+        const scope = { trainerId: vocabTrainerId, jobType: 'audio-dialogue' as const };
         const ref: JobRef = { ...scope, userId, jobId, lockToken };
         this.dispatcher.beginRun(jobId);
 

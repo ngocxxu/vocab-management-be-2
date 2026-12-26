@@ -32,7 +32,7 @@ export class MultipleChoiceGenerationProcessor {
     public async processMultipleChoiceGeneration(job: Job<MultipleChoiceGenerationJobData>): Promise<object> {
         const { vocabTrainerId, vocabList, userId, lockToken } = job.data;
         const jobId = String(job.id ?? '');
-        const scope = { trainerId: vocabTrainerId, jobType: 'multiple-choice' as const, userId };
+        const scope = { trainerId: vocabTrainerId, jobType: 'multiple-choice' as const };
         const ref: JobRef = { ...scope, userId, jobId, lockToken };
         const signal = this.dispatcher.beginRun(jobId);
 
