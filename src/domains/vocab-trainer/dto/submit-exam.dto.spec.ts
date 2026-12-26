@@ -70,3 +70,33 @@ describe('SubmitExamBodyInput fill-in-blank content (#17)', () => {
         expect(contentErrorOf(errors)).toBeDefined();
     });
 });
+
+describe('SubmitExamBodyInput multiple-choice answers', () => {
+    test('accepts a choice answer without systemSelected, since the server grades by its own key', async () => {
+        // Arrange
+        const body = plainToInstance(SubmitExamBodyInput, {
+            questionType: QuestionType.MULTIPLE_CHOICE,
+            wordTestSelects: [{ userSelected: 'Xin chào' }],
+        });
+
+        // Act
+        const errors = await validate(body);
+
+        // Assert
+        expect(errors).toHaveLength(0);
+    });
+
+    test('still rejects a choice answer without userSelected', async () => {
+        // Arrange
+        const body = plainToInstance(SubmitExamBodyInput, {
+            questionType: QuestionType.MULTIPLE_CHOICE,
+            wordTestSelects: [{ systemSelected: 'Xin chào' }],
+        });
+
+        // Act
+        const errors = await validate(body);
+
+        // Assert
+        expect(errors.length).toBeGreaterThan(0);
+    });
+});

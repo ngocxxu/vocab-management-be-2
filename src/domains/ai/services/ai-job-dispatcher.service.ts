@@ -15,7 +15,9 @@ import { FillInBlankEvaluationProducer } from '@/queues/producers/fill-in-blank-
 import { MultipleChoiceGenerationProducer } from '@/queues/producers/multiple-choice-generation.producer';
 import { captureSentryException, LoggerService, RedisService } from '@/shared';
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 import { NotificationGateway } from '../../platform/events/gateway/notification.gateway';
+import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
 import {
     AI_CANCEL_FLAG_TTL_SECONDS,
     AI_DISPATCH_KEYS,
@@ -84,6 +86,7 @@ export class AiJobDispatcherService {
         private readonly fillInBlankProducer: FillInBlankEvaluationProducer,
         private readonly dialogueProducer: DialogueGenerationProducer,
         private readonly notifications: NotificationGateway,
+        private readonly vocabTrainerRepository: VocabTrainerRepository,
     ) {}
 
     /** Puts a job at the end of its user's pending list, then admits whatever the limits allow. */
@@ -163,6 +166,9 @@ export class AiJobDispatcherService {
         }
 
         await this.redisService.client.set(AI_DISPATCH_KEYS.cancel(jobId), '1', 'EX', AI_CANCEL_FLAG_TTL_SECONDS);
+        // The flag is set first. Then wait for the trainer row lock: a write that already holds it finishes, and every later
+        // write takes the lock after this point and sees the flag (see runGuardedWrite).
+        await this.vocabTrainerRepository.runSerializableWithRetry(async (tx) => this.vocabTrainerRepository.lockAndFindForUpdate(tx, trainerId));
         this.runs.get(jobId)?.abort(new AiJobCancelledError(jobId));
         await deleteBatchCache(this.redisService, `${trainerId}:${jobId}`);
         await this.removeWaitingBullJob(running.queueName, jobId);
@@ -173,6 +179,18 @@ export class AiJobDispatcherService {
     /** Whether the job was cancelled. Checked before each batch and before any write, so a cancel on another instance also stops the job. */
     public async isCancelled(jobId: string): Promise<boolean> {
         return (await this.redisService.client.exists(AI_DISPATCH_KEYS.cancel(jobId))) === 1;
+    }
+
+    /**
+     * Runs a job's write under the trainer row lock and checks the cancel flag inside it. A cancelled job throws
+     * AiJobCancelledError and the write rolls back, so a cancel cannot land between the check and the write.
+     */
+    public async runGuardedWrite<T>(jobId: string, trainerId: string, write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+        return this.vocabTrainerRepository.runSerializableWithRetry(async (tx) => {
+            await this.vocabTrainerRepository.lockAndFindForUpdate(tx, trainerId);
+            await this.throwIfCancelled(jobId);
+            return write(tx);
+        });
     }
 
     /** Records that a generation of this trainer failed for good. The row shows Retry until the next submit clears it. */

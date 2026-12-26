@@ -16,6 +16,13 @@ import { AiJobCancelledError, classifyAiJobFailure, StaleAiJobError } from '../u
  * Writes the translation-audio dialogue. No withAiCallTimeout here: the provider cuts a hung call at 90s,
  * and Bull cuts the whole job at the queue timeout. A cancel stops the write only, not the one call in flight.
  */
+/** True when both lists hold the same words, in any order. */
+function isSameWordSet(left: string[], right: string[]): boolean {
+    const a = [...new Set(left)].sort();
+    const b = [...new Set(right)].sort();
+    return a.length === b.length && a.every((word, index) => word === b[index]);
+}
+
 @Injectable()
 @Processor(EReminderType.DIALOGUE_GENERATION)
 export class DialogueGenerationProcessor {
@@ -54,8 +61,15 @@ export class DialogueGenerationProcessor {
 
             const { dialogue } = await this.aiService.generateDialogueForVocabs(targetLanguageWords, sourceLanguageWords, targetLanguageCode, sourceLanguageCode, userId);
 
-            await this.dispatcher.throwIfCancelled(jobId);
-            await this.vocabTrainerRepository.updateVocabTrainerFields(vocabTrainerId, { questionAnswers: dialogue, questionsGeneratedAt: new Date() });
+            // Under the trainer lock. The save is refused when the trainer's words changed while the LLM call ran: this dialogue
+            // is for the old words, and grading would mix it with the new ones. A cancel is checked inside the same lock.
+            await this.dispatcher.runGuardedWrite(jobId, vocabTrainerId, async (tx) => {
+                const current = await this.vocabTrainerRepository.findAssignedWordsInTx(tx, vocabTrainerId);
+                if (!current || !isSameWordSet(current.sourceWords, sourceLanguageWords) || !isSameWordSet(current.targetWords, targetLanguageWords)) {
+                    throw new StaleAiJobError(jobId, userId);
+                }
+                return this.vocabTrainerRepository.updateVocabTrainerFields(vocabTrainerId, { questionAnswers: dialogue, questionsGeneratedAt: new Date() }, tx);
+            });
 
             // Also stored by Bull as the job's return value, which the job-status endpoint serves. Keyed `questions` like every
             // exam job: the exam page reads that key, and it never settles on `dialogue`.

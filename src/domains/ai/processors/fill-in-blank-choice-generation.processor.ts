@@ -59,19 +59,25 @@ export class FillInBlankChoiceGenerationProcessor {
                 },
             });
 
-            await this.dispatcher.throwIfCancelled(jobId);
-            await this.vocabTrainerRepository.updateVocabTrainerFields(vocabTrainerId, {
-                questionsGeneratedAt: new Date(),
-                questionAnswers: questions.map((question) => ({
-                    correctAnswer: question.correctAnswer,
-                    type: question.type,
-                    content: question.content,
-                    options: question.options.map((option) => ({
-                        label: option.label,
-                        value: option.value,
-                    })),
-                })),
-            });
+            // Under the trainer lock, and the cancel check runs inside it: a cancel cannot land between the check and the save.
+            await this.dispatcher.runGuardedWrite(jobId, vocabTrainerId, async (tx) =>
+                this.vocabTrainerRepository.updateVocabTrainerFields(
+                    vocabTrainerId,
+                    {
+                        questionsGeneratedAt: new Date(),
+                        questionAnswers: questions.map((question) => ({
+                            correctAnswer: question.correctAnswer,
+                            type: question.type,
+                            content: question.content,
+                            options: question.options.map((option) => ({
+                                label: option.label,
+                                value: option.value,
+                            })),
+                        })),
+                    },
+                    tx,
+                ),
+            );
 
             // Also stored by Bull as the job's return value, which the job-status endpoint serves.
             const completed = { questions };

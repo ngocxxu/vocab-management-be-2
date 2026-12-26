@@ -4,10 +4,11 @@ import { Transform, Type } from 'class-transformer';
 import { ArrayNotEmpty, IsArray, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Min, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
 
 export class WordTestSelectItem {
-    @ApiProperty()
+    /** Ignored for scoring: the server grades against its stored answer key. Optional so clients may omit it. */
+    @ApiPropertyOptional({ description: 'Ignored. The server grades against its stored answer key.' })
+    @IsOptional()
     @IsString()
-    @IsNotEmpty()
-    public systemSelected: string;
+    public systemSelected?: string;
 
     @ApiProperty()
     @IsString()

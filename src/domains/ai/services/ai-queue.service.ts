@@ -192,7 +192,12 @@ export class AiQueueService {
                 failedReason: job.failedReason,
                 progress: lock?.jobId === jobId ? lock.progress : undefined,
             };
-            return toExamJobStatus(snapshot, jobId);
+            const status = toExamJobStatus(snapshot, jobId);
+            // A cancelled job still in the queue is stopping: its next check ends it. A finished job keeps its real status.
+            if (status.status !== 'completed' && status.status !== 'failed' && status.status !== 'unknown' && (await this.dispatcher.isCancelled(jobId))) {
+                return new ExamJobStatusDto({ jobId, status: 'stopping', progress: status.progress });
+            }
+            return status;
         }
 
         const pending = await this.dispatcher.findPendingJob(userId, vocabTrainerId, jobId);

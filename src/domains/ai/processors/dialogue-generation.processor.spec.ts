@@ -35,7 +35,11 @@ describe('DialogueGenerationProcessor', () => {
             releaseIfOwned: jest.fn().mockResolvedValue(undefined),
         };
         const gateway = { emitDialogueGenerationProgress: jest.fn() };
-        const repository = { updateVocabTrainerFields: jest.fn().mockResolvedValue(undefined) };
+        // The trainer still has the words the dialogue was built from, unless a test changes them.
+        const repository = {
+            updateVocabTrainerFields: jest.fn().mockResolvedValue(undefined),
+            findAssignedWordsInTx: jest.fn().mockResolvedValue({ sourceWords: ['hello'], targetWords: ['xin chào'] }),
+        };
 
         const dispatcher = Object.assign(lockReleasingDispatcher(lock), { markGenerationFailed: jest.fn().mockResolvedValue(undefined) });
         const processor = new DialogueGenerationProcessor(logger as never, aiService as never, lock as never, gateway as never, repository as never, dispatcher);
@@ -51,10 +55,20 @@ describe('DialogueGenerationProcessor', () => {
 
         // Assert
         expect(aiService.generateDialogueForVocabs).toHaveBeenCalledWith(['xin chào'], ['hello'], 'vi', 'en', 'user-1');
-        expect(repository.updateVocabTrainerFields).toHaveBeenCalledWith('trainer-1', { questionAnswers: dialogue, questionsGeneratedAt: expect.any(Date) });
+        expect(repository.updateVocabTrainerFields).toHaveBeenCalledWith('trainer-1', { questionAnswers: dialogue, questionsGeneratedAt: expect.any(Date) }, expect.anything());
         expect(gateway.emitDialogueGenerationProgress).toHaveBeenLastCalledWith('user-1', 'job-1', 'completed', { questions: dialogue });
         expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 'trainer-1', jobType: 'audio-dialogue' }, 'lock-1');
         expect(result).toEqual({ questions: dialogue });
+    });
+
+    it('does not save a dialogue built from words the trainer no longer has', async () => {
+        // Arrange
+        const { processor, repository } = createProcessor(true);
+        repository.findAssignedWordsInTx.mockResolvedValue({ sourceWords: ['hello', 'goodbye'], targetWords: ['xin chào', 'tạm biệt'] });
+
+        // Act and Assert
+        await expect(processor.processDialogueGeneration(createJob())).rejects.toBeInstanceOf(StaleAiJobError);
+        expect(repository.updateVocabTrainerFields).not.toHaveBeenCalled();
     });
 
     it('skips the AI call when the job no longer owns the user lock', async () => {

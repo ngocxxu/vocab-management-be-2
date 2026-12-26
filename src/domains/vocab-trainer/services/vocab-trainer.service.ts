@@ -759,10 +759,16 @@ export class VocabTrainerService {
             throw new VocabTrainerBadRequestException('wordTestSelects is required for choice-based exam');
         }
 
-        const vocabIdMap = buildVocabIdMap(trainer.questionAnswers, trainer.vocabAssignments);
+        // The server's stored questions are the answer key. Answers are matched to them by position: one per question, in order.
+        const storedQuestions = (trainer.questionAnswers ?? []) as unknown as Array<{ correctAnswer: string }>;
+        if (storedQuestions.length !== wordTestSelects.length) {
+            throw new VocabTrainerBadRequestException('wordTestSelects must have one answer per question of this exam');
+        }
 
-        // Use the utility function for answer evaluation
-        const { createResults, correctAnswers } = evaluateMultipleChoiceAnswers(trainer.id, wordTestSelects, vocabIdMap);
+        const vocabIdMap = buildVocabIdMap(trainer.questionAnswers, trainer.vocabAssignments);
+        const checks = storedQuestions.map((question, index) => ({ correctAnswer: question.correctAnswer, userSelected: wordTestSelects[index].userSelected }));
+
+        const { createResults, correctAnswers } = evaluateMultipleChoiceAnswers(trainer.id, checks, vocabIdMap);
 
         const totalQuestions = wordTestSelects.length;
         const scorePercentage = (correctAnswers / totalQuestions) * 100;

@@ -150,6 +150,8 @@ export class FillInBlankEvaluationProcessor {
                 if (!trainer) {
                     return { kind: 'deleted' };
                 }
+                // Inside the row lock: a cancel that set its flag before this point stops the write (it rolls back).
+                await this.dispatcher.throwIfCancelled(jobId);
                 if (isAttemptApplied(trainer, submittedAt)) {
                     return { kind: 'already-applied' };
                 }

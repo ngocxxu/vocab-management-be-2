@@ -118,7 +118,7 @@ describe('VocabTrainerDto', () => {
 });
 
 describe('VocabTrainerDto.questionAnswers for fill-in-blank-choice', () => {
-    test('keeps content, options and correct answer of each saved question', () => {
+    test('keeps content and options of each saved question, and does not send the correct answer', () => {
         // Arrange
         const savedQuestion = {
             correctAnswer: 'Xin chào',
@@ -143,7 +143,8 @@ describe('VocabTrainerDto.questionAnswers for fill-in-blank-choice', () => {
         const dto = new VocabTrainerDto(entity);
 
         // Assert
-        expect(dto.questionAnswers).toEqual([savedQuestion]);
+        expect(dto.questionAnswers).toEqual([{ type: savedQuestion.type, content: savedQuestion.content, options: savedQuestion.options }]);
+        expect(dto.questionAnswers?.[0]).not.toHaveProperty('correctAnswer');
     });
 });
 

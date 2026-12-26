@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 
-export const EXAM_JOB_STATUSES = ['queued', 'evaluating', 'generating', 'completed', 'failed', 'unknown'] as const;
+export const EXAM_JOB_STATUSES = ['queued', 'evaluating', 'generating', 'stopping', 'completed', 'failed', 'unknown'] as const;
 
 export type ExamJobStatus = (typeof EXAM_JOB_STATUSES)[number];
 

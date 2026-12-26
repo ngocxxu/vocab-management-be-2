@@ -48,7 +48,7 @@ describe('AiQueueService', () => {
             dispatcher,
         );
 
-        return { service, lock, fillInBlankProducer, audioProducer, multipleChoiceProducer, fillInBlankChoiceProducer };
+        return { service, lock, fillInBlankProducer, audioProducer, multipleChoiceProducer, fillInBlankChoiceProducer, dispatcher };
     };
 
     describe('queueFillInBlankEvaluation', () => {
@@ -272,6 +272,32 @@ describe('AiQueueService', () => {
 
             // Assert
             expect(status).toMatchObject({ jobId: 'j1', status: 'completed', data: { results: [] } });
+        });
+
+        test('reports stopping for a cancelled job that is still in its queue', async () => {
+            // Arrange
+            const { service, fillInBlankProducer, dispatcher } = build();
+            fillInBlankProducer.getJob.mockResolvedValue(bullJob({ userId: 'u1', vocabTrainerId: 't1', jobType: 'fill-in-blank' }, 'active'));
+            dispatcher.isCancelled = jest.fn().mockResolvedValue(true);
+
+            // Act
+            const status = await service.getJobStatus('u1', 't1', 'j1');
+
+            // Assert
+            expect(status).toMatchObject({ jobId: 'j1', status: 'stopping' });
+        });
+
+        test('keeps the real status of a finished job even when its cancel flag is still set', async () => {
+            // Arrange
+            const { service, fillInBlankProducer, dispatcher } = build();
+            fillInBlankProducer.getJob.mockResolvedValue(bullJob({ userId: 'u1', vocabTrainerId: 't1', jobType: 'fill-in-blank' }, 'completed', { returnvalue: { results: [] } }));
+            dispatcher.isCancelled = jest.fn().mockResolvedValue(true);
+
+            // Act
+            const status = await service.getJobStatus('u1', 't1', 'j1');
+
+            // Assert
+            expect(status.status).toBe('completed');
         });
 
         test('reports unknown for a job that belongs to another user', async () => {

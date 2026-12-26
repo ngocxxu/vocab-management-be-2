@@ -40,6 +40,11 @@ export function createDispatcherForTest(params: {
         producers.fillInBlankProducer as never,
         producers.dialogueProducer as never,
         (params.notifications ?? { emitTrainerJobChanged: () => undefined }) as never,
+        // No database here: the lock wait and the guarded write run at once, with no transaction.
+        {
+            runSerializableWithRetry: async (fn: (tx: unknown) => Promise<unknown>) => fn({}),
+            lockAndFindForUpdate: async () => Promise.resolve(null),
+        } as never,
     );
 }
 
@@ -63,6 +68,7 @@ export function noopDispatcher(): AiJobDispatcherService {
         recover: async () => Promise.resolve(),
         markGenerationFailed: async () => Promise.resolve(),
         isGenerationFailed: async () => Promise.resolve(false),
+        runGuardedWrite: async (_jobId: unknown, _trainerId: unknown, write: (tx: unknown) => Promise<unknown>) => write({}),
     };
 
     return dispatcher as unknown as AiJobDispatcherService;
