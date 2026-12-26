@@ -162,7 +162,20 @@ describeWithDb('Fill-in-blank question text is stored for display only (#17, rea
         const one = await createVocab('one', 'mot');
         const two = await createVocab('two', 'hai');
         const trainer = await prisma.vocabTrainer.create({
-            data: { name: 'Fill in', status: 'PENDING', questionType: 'FILL_IN_THE_BLANK', reminderRepeat: 0, reminderMaxRepeat: 6, reminderSpacingDays: 2, userId: user.id },
+            data: {
+                name: 'Fill in',
+                status: 'PENDING',
+                questionType: 'FILL_IN_THE_BLANK',
+                reminderRepeat: 0,
+                reminderMaxRepeat: 6,
+                reminderSpacingDays: 2,
+                userId: user.id,
+                // The server's answer key. The submit grades against these, one per question, in order (#17).
+                questionAnswers: [
+                    { correctAnswer: 'one', type: 'textTarget', content: 'What is "one"?', vocabId: one.id },
+                    { correctAnswer: 'two', type: 'textTarget', content: 'What is "two"?', vocabId: two.id },
+                ],
+            },
         });
         trainerId = trainer.id;
         await prisma.vocabTrainerWord.createMany({

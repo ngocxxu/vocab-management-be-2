@@ -35,7 +35,8 @@ import {
     buildVocabIdMap,
     EQuestionType,
     evaluateMultipleChoiceAnswers,
-    toAnswerSubmissions,
+    pairFillInBlankAnswers,
+    StoredFillInBlankQuestion,
     toFillInBlankEvaluations,
     VocabTrainerWithTypedAnswers,
     VocabWithTextTargets,
@@ -363,56 +364,24 @@ export class VocabTrainerService {
         if (!wordTestInputs?.length) {
             throw new VocabTrainerBadRequestException('wordTestInputs is required for fill in the blank');
         }
-        // One entry per question, with the question text (null when absent). Kept in the snapshot and the job, never graded (#17).
-        const answerSubmissions = toAnswerSubmissions(wordTestInputs);
+        // The server's stored questions are the answer key (#17). The client's systemAnswer is never read; one answer per question, in order.
+        const storedQuestions = (trainer.questionAnswers ?? []) as unknown as StoredFillInBlankQuestion[];
+        if (storedQuestions.length !== wordTestInputs.length) {
+            throw new VocabTrainerBadRequestException('wordTestInputs must have one answer per question of this exam');
+        }
 
         const trainerWithVocabs = trainer as VocabTrainer & {
             vocabAssignments: Array<{ vocab: VocabWithTextTargets }>;
         };
-
-        const evaluationsToProcess: Array<{
-            answerSubmission: (typeof wordTestInputs)[number];
-            vocab: VocabWithTextTargets;
-            answerType: 'textSource' | 'textTarget';
-        }> = [];
-
-        for (const answerSubmission of wordTestInputs) {
-            let matchedVocabAssignment = null;
-            let answerType: 'textSource' | 'textTarget' = 'textTarget';
-
-            for (const vocabAssignment of trainerWithVocabs.vocabAssignments) {
-                const vocabItem = vocabAssignment.vocab;
-
-                if (vocabItem.textSource === answerSubmission.systemAnswer) {
-                    matchedVocabAssignment = vocabAssignment;
-                    answerType = 'textTarget';
-                    break;
-                }
-
-                if (vocabItem.textTargets && vocabItem.textTargets.length > 0) {
-                    const matchingTextTarget = vocabItem.textTargets.find((textTarget: { textTarget: string }) => textTarget.textTarget === answerSubmission.systemAnswer);
-                    if (matchingTextTarget) {
-                        matchedVocabAssignment = vocabAssignment;
-                        answerType = 'textSource';
-                        break;
-                    }
-                }
-            }
-
-            if (!matchedVocabAssignment) {
-                this.logger.warn(`Could not find vocab for systemAnswer "${answerSubmission.systemAnswer}"`);
-                continue;
-            }
-
-            evaluationsToProcess.push({
-                answerSubmission,
-                vocab: matchedVocabAssignment.vocab,
-                answerType,
-            });
+        const vocabs = trainerWithVocabs.vocabAssignments.map((vocabAssignment) => vocabAssignment.vocab);
+        // Answers are kept in the snapshot and the job, one per question. The content is display only, never graded.
+        const { answerSubmissions, items, unmatched } = pairFillInBlankAnswers(storedQuestions, wordTestInputs, vocabs);
+        if (unmatched > 0) {
+            this.logger.warn(`${unmatched} fill-in-blank question(s) skipped: vocab no longer assigned to trainer ${trainer.id}`);
         }
 
-        if (evaluationsToProcess.length > 0) {
-            const evaluations = toFillInBlankEvaluations(evaluationsToProcess);
+        if (items.length > 0) {
+            const evaluations = toFillInBlankEvaluations(items);
 
             const { jobId } = await this.aiService.queueFillInBlankEvaluation({
                 locale,
