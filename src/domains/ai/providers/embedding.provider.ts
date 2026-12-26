@@ -4,6 +4,7 @@ import { EmbedContentRequest, GoogleGenerativeAI, SingleRequestOptions, TaskType
 import { Injectable } from '@nestjs/common';
 import type { AiCallStatus } from '@prisma/client';
 import CircuitBreaker from 'opossum';
+import { AiCallGateService } from '../services/ai-call-gate.service';
 import { AiCallLogService } from '../services/ai-call-log.service';
 import { classifyAiCallError } from '../utils/ai-call-status.util';
 import { withAiCallTimeout } from '../utils/ai-job.util';
@@ -67,6 +68,7 @@ export class EmbeddingProvider implements IEmbeddingProvider {
     public constructor(
         private readonly callLog: AiCallLogService,
         private readonly logger: LoggerService,
+        private readonly gate: AiCallGateService,
     ) {
         const apiKey = process.env.GEMINI_API_KEY;
         if (!apiKey) {
@@ -84,7 +86,11 @@ export class EmbeddingProvider implements IEmbeddingProvider {
         let status: AiCallStatus = 'ERROR';
         try {
             const breaker = this.breakerFor(spec);
-            const vector = await withAiCallTimeout(async (call) => breaker.fire(text, taskType, call.signal), 'embedding', EMBED_TIMEOUT_MS);
+            // Takes a gate permit and an RPM slot, like every other provider call, so the global limits cover embeddings too.
+            // The wait for them is outside the call timeout, as in AiTaskRunner.
+            const vector = await this.gate.run(EMBED_TIMEOUT_MS, undefined, async () =>
+                withAiCallTimeout(async (call) => breaker.fire(text, taskType, call.signal), 'embedding', EMBED_TIMEOUT_MS),
+            );
             status = 'OK';
             return vector;
         } catch (error: unknown) {

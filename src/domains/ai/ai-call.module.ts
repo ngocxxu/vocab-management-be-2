@@ -16,6 +16,6 @@ import { AiTaskSummaryService } from './services/ai-task-summary.service';
 @Module({
     imports: [ConfigModule],
     providers: [AiProviderFactory, AiCallLogRepository, AiCallLogService, AiTaskResolver, AiDispatchSettingsService, AiCallGateService, AiTaskRunner, AiTaskSummaryService],
-    exports: [AiProviderFactory, AiCallLogService, AiDispatchSettingsService, AiTaskRunner, AiTaskSummaryService],
+    exports: [AiProviderFactory, AiCallLogService, AiDispatchSettingsService, AiCallGateService, AiTaskRunner, AiTaskSummaryService],
 })
 export class AiCallModule {}
