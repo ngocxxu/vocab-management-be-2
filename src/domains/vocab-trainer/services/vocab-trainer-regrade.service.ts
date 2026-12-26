@@ -10,7 +10,7 @@ import { ATTEMPT_KIND, GRADING_STATUS, REGRADE_LIMIT, toRegradePayload } from '.
 /**
  * Regrades the latest AI-graded submit when its grading failed (#17). The stored answers are graded again, so the user does not
  * answer again. Owner only, at most REGRADE_LIMIT times per submit. A regrade keeps the counting decision of its submit: it never
- * checks the trainer again, and audio never counts a Pass.
+ * checks the trainer again. Audio counts a Pass like fill-in-blank.
  */
 @Injectable()
 export class VocabTrainerRegradeService {

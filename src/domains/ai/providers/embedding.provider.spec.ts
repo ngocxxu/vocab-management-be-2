@@ -1,3 +1,4 @@
+import type { AiCallGateService } from '../services/ai-call-gate.service';
 import type { AiCallLogService } from '../services/ai-call-log.service';
 import { EMBEDDING_MODELS, type EmbeddingModelSpec } from '@/domains/ai/constants';
 import type { LoggerService } from '@/shared';
@@ -22,7 +23,10 @@ describe('EmbeddingProvider call log', () => {
     let getGenerativeModel: jest.SpyInstance;
     let logger: { info: jest.Mock; warn: jest.Mock; error: jest.Mock; debug: jest.Mock };
 
-    const createProvider = (): EmbeddingProvider => new EmbeddingProvider({ record } as unknown as AiCallLogService, logger as unknown as LoggerService);
+    // The gate is a pass-through here. The gate itself has its own tests.
+    const gate = { run: jest.fn(async (_timeoutMs: number | undefined, _signal: AbortSignal | undefined, invoke: () => Promise<unknown>) => invoke()) };
+    const createProvider = (): EmbeddingProvider =>
+        new EmbeddingProvider({ record } as unknown as AiCallLogService, logger as unknown as LoggerService, gate as unknown as AiCallGateService);
 
     beforeEach(() => {
         process.env.GEMINI_API_KEY = 'test-key';
@@ -42,6 +46,19 @@ describe('EmbeddingProvider call log', () => {
         } else {
             process.env.GEMINI_API_KEY = originalApiKey;
         }
+    });
+
+    it('takes a call gate permit for every embedding, so the global limits cover it', async () => {
+        // Arrange
+        embedContent.mockResolvedValue({ embedding: { values: [0.1] } });
+        gate.run.mockClear();
+
+        // Act
+        await createProvider().embed('hola | hello', 'RETRIEVAL_QUERY', SERVING);
+
+        // Assert
+        expect(gate.run).toHaveBeenCalledTimes(1);
+        expect(gate.run).toHaveBeenCalledWith(EMBED_TIMEOUT_MS, undefined, expect.any(Function));
     });
 
     it('records an OK document embedding under the vocab-embedding task', async () => {

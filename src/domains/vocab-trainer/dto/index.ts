@@ -6,6 +6,7 @@ export * from './submit-multiple-choice.dto';
 export * from './submit-fill-in-blank-choice.dto';
 export * from './multiple-choice-question.dto';
 export * from './fill-in-blank-question.dto';
+export * from './fill-in-blank-choice-question.dto';
 export * from './submit-fill-in-blank.dto';
 export * from './submit-translation-audio.dto';
 export * from './submit-translation-audio-response.dto';

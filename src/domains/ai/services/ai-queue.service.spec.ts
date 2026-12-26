@@ -1,4 +1,5 @@
 import { AiConflictException } from '../exceptions';
+import { forwardingDispatcher } from '../testing/ai-dispatcher-test-kit';
 import { AiQueueService } from './ai-queue.service';
 
 describe('AiQueueService', () => {
@@ -30,9 +31,13 @@ describe('AiQueueService', () => {
         const fillInBlankChoiceProducer = { getJob: jest.fn() };
         const lock = {
             acquireOrGetActive: jest.fn(),
+            getActiveJob: jest.fn().mockResolvedValue(null),
             releaseIfOwned: jest.fn(),
             toResponse: jest.fn((job: Record<string, unknown>) => ({ jobId: job.jobId, trainerId: job.trainerId, jobType: job.jobType, queueName: job.queueName })),
         };
+        const dispatcher = forwardingDispatcher(async (job) => {
+            await fillInBlankProducer.evaluateAnswers(job.data as never, { jobId: job.jobId });
+        });
         const service = new AiQueueService(
             audioProducer as never,
             multipleChoiceProducer as never,
@@ -40,9 +45,10 @@ describe('AiQueueService', () => {
             fillInBlankProducer as never,
             lock as never,
             { getJob: jest.fn().mockResolvedValue(undefined) } as never,
+            dispatcher,
         );
 
-        return { service, lock, fillInBlankProducer, audioProducer, multipleChoiceProducer, fillInBlankChoiceProducer };
+        return { service, lock, fillInBlankProducer, audioProducer, multipleChoiceProducer, fillInBlankChoiceProducer, dispatcher };
     };
 
     describe('queueFillInBlankEvaluation', () => {
@@ -73,23 +79,17 @@ describe('AiQueueService', () => {
             expect(fillInBlankProducer.evaluateAnswers).not.toHaveBeenCalled();
         });
 
-        test('throws a conflict when the lock is held by another trainer', async () => {
+        test('another trainer job does not block this trainer: the lock is per trainer and job type', async () => {
             // Arrange
             const { service, lock, fillInBlankProducer } = build();
-            lock.acquireOrGetActive.mockResolvedValue({ acquired: false, activeJob: activeJob({ trainerId: 'other-trainer' }) });
+            lock.acquireOrGetActive.mockResolvedValue({ acquired: true, job: activeJob({ jobId: 'new-job' }) });
 
-            // Act + Assert
-            await expect(service.queueFillInBlankEvaluation({ ...fibParams, evaluations: [], answerSubmissions: [] } as never)).rejects.toBeInstanceOf(AiConflictException);
-            expect(fillInBlankProducer.evaluateAnswers).not.toHaveBeenCalled();
-        });
+            // Act
+            await service.queueFillInBlankEvaluation({ ...fibParams, evaluations: [], answerSubmissions: [] } as never);
 
-        test('throws a conflict when the same trainer is busy with a different job type', async () => {
-            // Arrange
-            const { service, lock } = build();
-            lock.acquireOrGetActive.mockResolvedValue({ acquired: false, activeJob: activeJob({ jobType: 'multiple-choice' }) });
-
-            // Act + Assert
-            await expect(service.queueFillInBlankEvaluation({ ...fibParams, evaluations: [], answerSubmissions: [] } as never)).rejects.toBeInstanceOf(AiConflictException);
+            // Assert
+            expect(lock.acquireOrGetActive).toHaveBeenCalledWith('u1', 't1', 'fill-in-blank-evaluation', 'fill-in-blank', expect.any(String));
+            expect(fillInBlankProducer.evaluateAnswers).toHaveBeenCalledTimes(1);
         });
 
         test('releases the lock when enqueueing fails', async () => {
@@ -100,7 +100,7 @@ describe('AiQueueService', () => {
 
             // Act + Assert
             await expect(service.queueFillInBlankEvaluation({ ...fibParams, evaluations: [], answerSubmissions: [] } as never)).rejects.toThrow('redis down');
-            expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+            expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
         });
     });
 
@@ -131,21 +131,6 @@ describe('AiQueueService', () => {
 
             // Act
             await service.queueFillInBlankEvaluation({ ...fibParams, evaluations: [], answerSubmissions: [], decideAttempt } as never);
-
-            // Assert
-            expect(decideAttempt).not.toHaveBeenCalled();
-        });
-
-        test('a submit refused by another trainer job never decides', async () => {
-            // Arrange
-            const { service, lock } = build();
-            lock.acquireOrGetActive.mockResolvedValue({ acquired: false, activeJob: activeJob({ trainerId: 'other' }) });
-            const decideAttempt = jest.fn().mockResolvedValue(decision);
-
-            // Act
-            await expect(service.queueFillInBlankEvaluation({ ...fibParams, evaluations: [], answerSubmissions: [], decideAttempt } as never)).rejects.toBeInstanceOf(
-                AiConflictException,
-            );
 
             // Assert
             expect(decideAttempt).not.toHaveBeenCalled();
@@ -191,7 +176,7 @@ describe('AiQueueService', () => {
 
             // Assert
             expect(undo).toHaveBeenCalledTimes(1);
-            expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+            expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
         });
 
         test('a failing record releases the lock and queues nothing', async () => {
@@ -205,7 +190,7 @@ describe('AiQueueService', () => {
 
             // Assert
             expect(fillInBlankProducer.evaluateAnswers).not.toHaveBeenCalled();
-            expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+            expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
         });
     });
 
@@ -256,7 +241,7 @@ describe('AiQueueService', () => {
 
             // Act + Assert
             await expect(service.queueRegrade(regradeParams(claim) as never)).rejects.toThrow('not regradable');
-            expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+            expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
             expect(fillInBlankProducer.evaluateAnswers).not.toHaveBeenCalled();
         });
 
@@ -270,7 +255,7 @@ describe('AiQueueService', () => {
             // Act + Assert
             await expect(service.queueRegrade(regradeParams(jest.fn().mockResolvedValue({ payload, rollback })) as never)).rejects.toThrow('redis down');
             expect(rollback).toHaveBeenCalledTimes(1);
-            expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+            expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
         });
     });
 
@@ -280,13 +265,39 @@ describe('AiQueueService', () => {
         test('returns the completed result for the owner', async () => {
             // Arrange
             const { service, fillInBlankProducer } = build();
-            fillInBlankProducer.getJob.mockResolvedValue(bullJob({ userId: 'u1', vocabTrainerId: 't1' }, 'completed', { returnvalue: { results: [] } }));
+            fillInBlankProducer.getJob.mockResolvedValue(bullJob({ userId: 'u1', vocabTrainerId: 't1', jobType: 'fill-in-blank' }, 'completed', { returnvalue: { results: [] } }));
 
             // Act
             const status = await service.getJobStatus('u1', 't1', 'j1');
 
             // Assert
             expect(status).toMatchObject({ jobId: 'j1', status: 'completed', data: { results: [] } });
+        });
+
+        test('reports stopping for a cancelled job that is still in its queue', async () => {
+            // Arrange
+            const { service, fillInBlankProducer, dispatcher } = build();
+            fillInBlankProducer.getJob.mockResolvedValue(bullJob({ userId: 'u1', vocabTrainerId: 't1', jobType: 'fill-in-blank' }, 'active'));
+            dispatcher.isCancelled = jest.fn().mockResolvedValue(true);
+
+            // Act
+            const status = await service.getJobStatus('u1', 't1', 'j1');
+
+            // Assert
+            expect(status).toMatchObject({ jobId: 'j1', status: 'stopping' });
+        });
+
+        test('keeps the real status of a finished job even when its cancel flag is still set', async () => {
+            // Arrange
+            const { service, fillInBlankProducer, dispatcher } = build();
+            fillInBlankProducer.getJob.mockResolvedValue(bullJob({ userId: 'u1', vocabTrainerId: 't1', jobType: 'fill-in-blank' }, 'completed', { returnvalue: { results: [] } }));
+            dispatcher.isCancelled = jest.fn().mockResolvedValue(true);
+
+            // Act
+            const status = await service.getJobStatus('u1', 't1', 'j1');
+
+            // Assert
+            expect(status.status).toBe('completed');
         });
 
         test('reports unknown for a job that belongs to another user', async () => {
@@ -322,7 +333,7 @@ describe('AiQueueService', () => {
         test('reports a failed job with its reason', async () => {
             // Arrange
             const { service, audioProducer } = build();
-            audioProducer.getJob.mockResolvedValue(bullJob({ userId: 'u1', vocabTrainerId: 't1' }, 'failed', { failedReason: 'timed out' }));
+            audioProducer.getJob.mockResolvedValue(bullJob({ userId: 'u1', vocabTrainerId: 't1', jobType: 'audio' }, 'failed', { failedReason: 'timed out' }));
 
             // Act
             const status = await service.getJobStatus('u1', 't1', 'j1');

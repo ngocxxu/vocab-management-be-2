@@ -11,6 +11,14 @@ export class StaleAiJobError extends Error {
     }
 }
 
+/** The user cancelled the job. Not retried: the processor stops and writes nothing. */
+export class AiJobCancelledError extends Error {
+    public constructor(jobId: string) {
+        super(`Job ${jobId} was cancelled`);
+        this.name = 'AiJobCancelledError';
+    }
+}
+
 export class AiCallTimeoutError extends Error {
     public constructor(label: string, timeoutMs: number) {
         super(`${label} timed out after ${timeoutMs}ms`);
@@ -77,6 +85,7 @@ export async function withAiCallTimeout<T>(
     run: (call: AiCallOptions) => Promise<T>,
     label: string,
     timeoutMs = VOCAB_TRAINER_AI_CONFIG.AI_CALL_TIMEOUT_SECONDS * 1000,
+    external?: AbortSignal,
 ): Promise<T> {
     const controller = new AbortController();
     const timeoutError = new AiCallTimeoutError(label, timeoutMs);
@@ -88,10 +97,26 @@ export async function withAiCallTimeout<T>(
         }, timeoutMs);
     });
 
+    // A job cancel aborts the call through the external signal: the call stops and the caller gets the cancel reason.
+    let onExternalAbort: (() => void) | undefined;
+    const cancelled = new Promise<never>((_, reject) => {
+        onExternalAbort = (): void => {
+            controller.abort(external?.reason);
+            reject(external?.reason);
+        };
+        if (external?.aborted) {
+            onExternalAbort();
+        }
+        external?.addEventListener('abort', onExternalAbort, { once: true });
+    });
+
     try {
-        return await Promise.race([run({ signal: controller.signal, timeoutMs }), timeout]);
+        return await Promise.race([run({ signal: controller.signal, timeoutMs }), timeout, cancelled]);
     } finally {
         clearTimeout(timer);
+        if (onExternalAbort) {
+            external?.removeEventListener('abort', onExternalAbort);
+        }
     }
 }
 
@@ -111,7 +136,7 @@ export interface AiJobFailure {
 }
 
 export function classifyAiJobFailure(job: Pick<Job, 'attemptsMade' | 'opts'>, error: unknown): AiJobFailure {
-    const permanent = error instanceof StaleAiJobError || isAiRateLimitError(error);
+    const permanent = error instanceof StaleAiJobError || error instanceof AiJobCancelledError || isAiRateLimitError(error);
     const finalAttempt = permanent || job.attemptsMade + 1 >= (job.opts.attempts ?? 1);
     return { permanent, finalAttempt };
 }

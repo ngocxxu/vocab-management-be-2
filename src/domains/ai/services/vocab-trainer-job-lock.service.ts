@@ -4,6 +4,15 @@ import { randomUUID } from 'crypto';
 import { VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS, VocabTrainerQueueName } from '../constants/vocab-trainer-job.constants';
 import { AcquireResult, ActiveJobResponse, ActiveVocabTrainerJob, VocabTrainerJobType } from '../dto/active-vocab-trainer-job.dto';
 
+/** The lock of one trainer and one job type. A job of another trainer or type never shares it. */
+export interface TrainerJobScope {
+    trainerId: string;
+    jobType: VocabTrainerJobType;
+}
+
+/** The job types that exist, one per AI queue. Used to find every lock of a trainer. */
+const TRAINER_JOB_TYPES: readonly VocabTrainerJobType[] = ['multiple-choice', 'fill-in-blank-choice', 'fill-in-blank', 'audio', 'audio-dialogue'];
+
 @Injectable()
 export class VocabTrainerJobLockService {
     private static readonly ACQUIRE_SCRIPT = `
@@ -27,6 +36,7 @@ end
 return redis.call("DEL", KEYS[1])
 `;
 
+    // ARGV: lockToken, ttl, attempt, progress JSON ('' when not sent).
     private static readonly REFRESH_SCRIPT = `
 local current = redis.call("GET", KEYS[1])
 if not current then
@@ -37,6 +47,9 @@ if data["lockToken"] ~= ARGV[1] then
   return 0
 end
 data["attempt"] = tonumber(ARGV[3])
+if ARGV[4] ~= "" then
+  data["progress"] = cjson.decode(ARGV[4])
+end
 redis.call("SET", KEYS[1], cjson.encode(data), "EX", ARGV[2])
 return 1
 `;
@@ -46,8 +59,8 @@ return 1
         private readonly logger: LoggerService,
     ) {}
 
+    /** Takes the lock of trainer + type. When it is already held, returns the held job (the caller re-attaches to it). */
     public async acquireOrGetActive(userId: string, trainerId: string, queueName: VocabTrainerQueueName, jobType: VocabTrainerJobType, jobId: string): Promise<AcquireResult> {
-        const lockKey = this.getLockKey(userId);
         const job: ActiveVocabTrainerJob = {
             jobId,
             lockToken: randomUUID(),
@@ -59,7 +72,13 @@ return 1
             attempt: 0,
         };
 
-        const result = await this.redisService.client.eval(VocabTrainerJobLockService.ACQUIRE_SCRIPT, 1, lockKey, JSON.stringify(job), String(VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS));
+        const result = await this.redisService.client.eval(
+            VocabTrainerJobLockService.ACQUIRE_SCRIPT,
+            1,
+            this.getLockKey({ trainerId, jobType }),
+            JSON.stringify(job),
+            String(VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS),
+        );
 
         if (result === 'OK') {
             return { acquired: true, job };
@@ -68,30 +87,47 @@ return 1
         return { acquired: false, activeJob: this.parseJob(result) };
     }
 
-    public async getActiveJob(userId: string): Promise<ActiveVocabTrainerJob | null> {
-        const current = await this.redisService.client.get(this.getLockKey(userId));
+    public async getActiveJob(scope: TrainerJobScope): Promise<ActiveVocabTrainerJob | null> {
+        const current = await this.redisService.client.get(this.getLockKey(scope));
         return current ? this.parseJob(current) : null;
     }
 
-    public async isOwner(userId: string, jobId: string, lockToken: string): Promise<boolean> {
-        const current = await this.getActiveJob(userId);
+    /** Every job that holds a lock on this trainer (one per job type at most). */
+    public async getActiveJobsForTrainer(trainerId: string): Promise<ActiveVocabTrainerJob[]> {
+        const raw = await this.redisService.client.mget(...TRAINER_JOB_TYPES.map((jobType) => this.getLockKey({ trainerId, jobType })));
+        return raw.filter((value): value is string => typeof value === 'string').map((value) => this.parseJob(value));
+    }
+
+    public async isOwner(scope: TrainerJobScope, jobId: string, lockToken: string): Promise<boolean> {
+        const current = await this.getActiveJob(scope);
         return current?.jobId === jobId && current.lockToken === lockToken;
     }
 
-    public async refreshLock(userId: string, lockToken: string, attempt: number): Promise<boolean> {
+    /** Renews the lock and records the attempt and, for generation, the batch progress. */
+    public async refreshLock(scope: TrainerJobScope, lockToken: string, attempt: number, progress?: { done: number; total: number }): Promise<boolean> {
         const result = await this.redisService.client.eval(
             VocabTrainerJobLockService.REFRESH_SCRIPT,
             1,
-            this.getLockKey(userId),
+            this.getLockKey(scope),
             lockToken,
             String(VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS),
             String(attempt),
+            progress ? JSON.stringify(progress) : '',
         );
         return Number(result) === 1;
     }
 
-    public async releaseIfOwned(userId: string, lockToken: string): Promise<boolean> {
-        const result = await this.redisService.client.eval(VocabTrainerJobLockService.RELEASE_SCRIPT, 1, this.getLockKey(userId), lockToken);
+    /** Renews the lock of a job that waits in the queue, so the lock does not expire while the job waits. */
+    public async renewIfOwned(scope: TrainerJobScope, jobId: string): Promise<boolean> {
+        const current = await this.getActiveJob(scope);
+        if (current?.jobId !== jobId) {
+            return false;
+        }
+        return (await this.redisService.client.expire(this.getLockKey(scope), VOCAB_TRAINER_JOB_LOCK_TTL_SECONDS)) === 1;
+    }
+
+    public async releaseIfOwned(scope: TrainerJobScope, lockToken: string): Promise<boolean> {
+        const result = await this.redisService.client.eval(VocabTrainerJobLockService.RELEASE_SCRIPT, 1, this.getLockKey(scope), lockToken);
         return Number(result) === 1 || Number(result) === -1;
     }
 
@@ -105,8 +141,8 @@ return 1
         };
     }
 
-    private getLockKey(userId: string): string {
-        return RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'user', userId);
+    private getLockKey({ trainerId, jobType }: TrainerJobScope): string {
+        return RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'trainer', trainerId, jobType);
     }
 
     private parseJob(raw: unknown): ActiveVocabTrainerJob {

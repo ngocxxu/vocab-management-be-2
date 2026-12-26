@@ -1,3 +1,4 @@
+import type { TrainerQueueState } from '@/domains/ai/dto/active-vocab-trainer-job.dto';
 import { PaginationDto } from '@/shared/dto';
 import { Prisma, QuestionType, TrainerMode, TrainerStatus, VocabTrainer } from '@prisma/client';
 import { UpdateVocabTrainerInput, VocabTrainerDto, VocabTrainerInput } from '../dto';
@@ -90,8 +91,13 @@ export class VocabTrainerMapper {
         return new VocabTrainerDto(trainer);
     }
 
-    public toResponseList(trainers: VocabTrainerEntity[]): VocabTrainerDto[] {
-        return trainers.map((t) => this.toResponse(t));
+    /** `queueStates` maps a trainer id to the state of its active AI job. A trainer missing from it has no active job. */
+    public toResponseList(trainers: VocabTrainerEntity[], queueStates: ReadonlyMap<string, TrainerQueueState> = new Map()): VocabTrainerDto[] {
+        return trainers.map((t) => {
+            const dto = this.toResponse(t);
+            dto.queue = queueStates.get(t.id) ?? null;
+            return dto;
+        });
     }
 
     public toPaginated(items: VocabTrainerDto[], totalItems: number, page: number, pageSize: number): PaginationDto<VocabTrainerDto> {

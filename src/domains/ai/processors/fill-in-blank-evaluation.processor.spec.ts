@@ -1,7 +1,8 @@
 import { BaseRepository } from '@/database/base.repository';
 import { VOCAB_TRAINER_AI_CONFIG } from '@/domains/ai/constants/vocab-trainer-job.constants';
 import { Prisma } from '@prisma/client';
-import { StaleAiJobError } from '../utils/ai-job.util';
+import { lockReleasingDispatcher } from '../testing/ai-dispatcher-test-kit';
+import { AiCallTimeoutError, StaleAiJobError } from '../utils/ai-job.util';
 import { FillInBlankEvaluationProcessor } from './fill-in-blank-evaluation.processor';
 
 // The real retry loop of BaseRepository. The mocked repositories below run it on top of their mocked inTransaction.
@@ -103,6 +104,7 @@ describe('FillInBlankEvaluationProcessor failure lifecycle', () => {
             mastery as never,
             attempt as never,
             { notifyGraded: jest.fn(), notifyFailed: jest.fn() } as never,
+            lockReleasingDispatcher(lock),
         );
         const job = (attemptsMade: number) => ({ id: 'j1', data: jobData, attemptsMade, opts: { attempts: 3 }, discard: jest.fn() });
 
@@ -146,7 +148,7 @@ describe('FillInBlankEvaluationProcessor failure lifecycle', () => {
 
         // Assert
         expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith('u1', 'j1', 'failed', { error: 'provider down' });
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
     });
 
     test('a rate limit fails immediately without a retry', async () => {
@@ -187,7 +189,7 @@ describe('FillInBlankEvaluationProcessor stale submits and grading state (#17)',
         expect(trainerRepository.deleteVocabTrainerResults).not.toHaveBeenCalled();
         expect(trainerRepository.markAttemptGraded).not.toHaveBeenCalled();
         expect(attempt.applyAttemptTx).not.toHaveBeenCalled();
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
     });
 
     test('a newer submit that lands after the early check is caught under the row lock: nothing is written', async () => {
@@ -256,7 +258,7 @@ describe('FillInBlankEvaluationProcessor stale submits and grading state (#17)',
         // Assert
         expect(trainerRepository.markAttemptGradingFailed).toHaveBeenCalledWith('t1', 'u1', new Date(SUBMITTED_AT));
         expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith('u1', 'j1', 'failed', { error: 'provider down' });
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
     });
 
     test('a failed grading write does not block the lock release, and the job still fails with the original error', async () => {
@@ -268,7 +270,7 @@ describe('FillInBlankEvaluationProcessor stale submits and grading state (#17)',
         await expect(processor.processFillInBlankEvaluation(jobWith({}, 2) as never)).rejects.toThrow('provider down');
 
         // Assert
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
         expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith('u1', 'j1', 'failed', { error: 'provider down' });
     });
 
@@ -299,7 +301,7 @@ describe('FillInBlankEvaluationProcessor counting', () => {
         // Assert
         expect(aiService.evaluateAllFillInBlankAnswers).not.toHaveBeenCalled();
         expect(attempt.applyAttemptTx).not.toHaveBeenCalled();
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
     });
 
     test('applies the decision stored in the job and does not decide again', async () => {
@@ -325,7 +327,7 @@ describe('FillInBlankEvaluationProcessor counting', () => {
         expect(trainerRepository.findVocabTrainerByIdForUserMinimal).toHaveBeenCalledWith('t1', 'u1');
         expect(aiService.evaluateAllFillInBlankAnswers).not.toHaveBeenCalled();
         expect(trainerRepository.createVocabTrainerResultsMany).not.toHaveBeenCalled();
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
     });
 
     test('a trainer deleted while the AI runs: nothing is written and the job still completes', async () => {
@@ -341,7 +343,7 @@ describe('FillInBlankEvaluationProcessor counting', () => {
         expect(trainerRepository.createVocabTrainerResultsMany).not.toHaveBeenCalled();
         expect(attempt.applyAttemptTx).not.toHaveBeenCalled();
         expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith('u1', 'j1', 'completed', expect.anything());
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
     });
 
     test('the bells run after the commit, once the attempt is applied', async () => {
@@ -395,7 +397,6 @@ describe('FillInBlankEvaluationProcessor counting', () => {
 
 describe('FillInBlankEvaluationProcessor AI timeout and incomplete replies (#18)', () => {
     const AI_CALL_TIMEOUT_MS = VOCAB_TRAINER_AI_CONFIG.AI_CALL_TIMEOUT_SECONDS * 1000;
-    type Grade = { isCorrect: boolean; explanation?: string };
 
     beforeEach(() => {
         jest.useFakeTimers();
@@ -414,25 +415,24 @@ describe('FillInBlankEvaluationProcessor AI timeout and incomplete replies (#18)
         timestamp: 0,
     });
 
-    /** One attempt whose AI call never answers. Moves the fake clock past the AI call timeout and resolves with the error the attempt threw. */
-    const runAttemptWithHangingAi = async (processor: FillInBlankEvaluationProcessor, job: object): Promise<unknown> => {
-        const outcome = processor.processFillInBlankEvaluation(job as never).then(
+    /** The error the grading service throws when one batch call hits its AI call timeout. The processor only classifies it. */
+    const batchTimeoutError = (): AiCallTimeoutError => new AiCallTimeoutError('Fill-in-blank evaluation', AI_CALL_TIMEOUT_MS);
+
+    /** Runs one attempt and resolves with the error it threw, or undefined. */
+    const runAttempt = async (processor: FillInBlankEvaluationProcessor, job: object): Promise<unknown> =>
+        processor.processFillInBlankEvaluation(job as never).then(
             () => undefined,
             (error: unknown) => error,
         );
-        await jest.advanceTimersByTimeAsync(0);
-        await jest.advanceTimersByTimeAsync(AI_CALL_TIMEOUT_MS);
-        return outcome;
-    };
 
     test('a hanging AI call on attempt 1 is retried quietly: no failed event, no discard, lock kept', async () => {
         // Arrange
         const { processor, gateway, lock, aiService } = buildProcessorFor({});
-        aiService.evaluateAllFillInBlankAnswers.mockReturnValue(new Promise<Grade[]>(() => undefined));
+        aiService.evaluateAllFillInBlankAnswers.mockRejectedValue(batchTimeoutError());
         const job = jobAt(0);
 
         // Act
-        const error = await runAttemptWithHangingAi(processor, job);
+        const error = await runAttempt(processor, job);
 
         // Assert
         expect(error).toHaveProperty('name', 'AiCallTimeoutError');
@@ -445,11 +445,11 @@ describe('FillInBlankEvaluationProcessor AI timeout and incomplete replies (#18)
     test('a hanging AI call on attempt 2 is retried quietly too', async () => {
         // Arrange
         const { processor, gateway, lock, aiService } = buildProcessorFor({});
-        aiService.evaluateAllFillInBlankAnswers.mockReturnValue(new Promise<Grade[]>(() => undefined));
+        aiService.evaluateAllFillInBlankAnswers.mockRejectedValue(batchTimeoutError());
         const job = jobAt(1);
 
         // Act
-        const error = await runAttemptWithHangingAi(processor, job);
+        const error = await runAttempt(processor, job);
 
         // Assert
         expect(error).toHaveProperty('name', 'AiCallTimeoutError');
@@ -462,44 +462,20 @@ describe('FillInBlankEvaluationProcessor AI timeout and incomplete replies (#18)
     test('a hanging AI call on attempt 3 fails: grading_failed and a failed event, no result rows, no Pass', async () => {
         // Arrange
         const { processor, gateway, lock, aiService, trainerRepository, attempt } = buildProcessorFor({});
-        aiService.evaluateAllFillInBlankAnswers.mockReturnValue(new Promise<Grade[]>(() => undefined));
+        aiService.evaluateAllFillInBlankAnswers.mockRejectedValue(batchTimeoutError());
 
         // Act
-        const error = await runAttemptWithHangingAi(processor, jobAt(2));
+        const error = await runAttempt(processor, jobAt(2));
 
         // Assert
         expect(error).toHaveProperty('name', 'AiCallTimeoutError');
         expect(trainerRepository.markAttemptGradingFailed).toHaveBeenCalledWith('t1', 'u1', new Date(SUBMITTED_AT));
         expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith('u1', 'j1', 'failed', { error: 'Fill-in-blank evaluation timed out after 90000ms' });
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('u1', 'tok');
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 't1', jobType: 'fill-in-blank' }, 'tok');
         expect(trainerRepository.runSerializableWithRetry).not.toHaveBeenCalled();
         expect(trainerRepository.createVocabTrainerResultsMany).not.toHaveBeenCalled();
         expect(attempt.applyAttemptTx).not.toHaveBeenCalled();
         expect(attempt.afterCommit).not.toHaveBeenCalled();
-    });
-
-    test('a late reply to an abandoned AI call is ignored: the final attempt still fails and writes nothing', async () => {
-        // Arrange
-        const { processor, gateway, aiService, trainerRepository, attempt } = buildProcessorFor({});
-        let replyLate: (grades: Grade[]) => void = () => undefined;
-        aiService.evaluateAllFillInBlankAnswers.mockReturnValue(
-            new Promise<Grade[]>((resolve) => {
-                replyLate = resolve;
-            }),
-        );
-
-        // Act
-        const error = await runAttemptWithHangingAi(processor, jobAt(2));
-        replyLate([{ isCorrect: true, explanation: 'late' }]);
-        await jest.advanceTimersByTimeAsync(0);
-
-        // Assert
-        expect(error).toHaveProperty('name', 'AiCallTimeoutError');
-        expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith('u1', 'j1', 'failed', expect.anything());
-        expect(gateway.emitFillInBlankEvaluationProgress).not.toHaveBeenCalledWith('u1', 'j1', 'completed', expect.anything());
-        expect(trainerRepository.createVocabTrainerResultsMany).not.toHaveBeenCalled();
-        expect(trainerRepository.runSerializableWithRetry).not.toHaveBeenCalled();
-        expect(attempt.applyAttemptTx).not.toHaveBeenCalled();
     });
 
     test('a partial AI reply fails the attempt as retryable: no failed event, no discard, nothing written', async () => {
@@ -545,17 +521,17 @@ describe('FillInBlankEvaluationProcessor AI timeout and incomplete replies (#18)
             'u1',
             undefined,
             { jobId: 'j1', attempt: 2 },
-            expect.objectContaining({ signal: expect.any(AbortSignal) }),
+            expect.objectContaining({ jobKey: expect.any(String) }),
         );
     });
 
     test('a timeout logs one failure line with kind=timeout, the attempt and the job id', async () => {
         // Arrange
         const { processor, aiService, logger } = buildProcessorFor({});
-        aiService.evaluateAllFillInBlankAnswers.mockReturnValue(new Promise<Grade[]>(() => undefined));
+        aiService.evaluateAllFillInBlankAnswers.mockRejectedValue(batchTimeoutError());
 
         // Act
-        await runAttemptWithHangingAi(processor, jobAt(0));
+        await runAttempt(processor, jobAt(0));
 
         // Assert
         expect(logger.error).toHaveBeenCalledTimes(1);
@@ -643,6 +619,7 @@ function buildProcessorFor(opts: { trainer?: Record<string, unknown> | null; loc
         mastery as never,
         attempt as never,
         notifications as never,
+        lockReleasingDispatcher(lock),
     );
 
     return { processor, gateway, lock, aiService, trainerRepository, attempt, notifications, logger };

@@ -1,6 +1,6 @@
 import { AiTaskRunner } from '@/domains/ai/services/ai-task-runner.service';
 import { classifyAiJobFailure } from '@/domains/ai/utils/ai-job.util';
-import { LoggerService } from '@/shared';
+import { LoggerService, RedisService } from '@/shared';
 import { Test } from '@nestjs/testing';
 import { AiFillInBlankGradingService } from './ai-fill-in-blank-grading.service';
 import { AiLanguageNameService } from './ai-language-name.service';
@@ -57,6 +57,7 @@ describe('AiFillInBlankGradingService reply handling (#18)', () => {
             providers: [
                 AiFillInBlankGradingService,
                 { provide: LoggerService, useValue: logger },
+                { provide: RedisService, useValue: { get: jest.fn().mockResolvedValue(null), set: jest.fn() } },
                 { provide: AiTaskRunner, useValue: runnerFor(provider) },
                 { provide: AiLanguageNameService, useValue: { getLanguageName: jest.fn().mockResolvedValue('Korean') } },
             ],
@@ -165,7 +166,8 @@ describe('AiFillInBlankGradingService reply handling (#18)', () => {
 
     it('rethrows a provider error unchanged, so the processor can classify it', async () => {
         // Arrange
-        const providerError = new Error('[429 Too Many Requests] quota');
+        // Not a 429: rate-limit errors are retried by the batch helper, which waits between tries.
+        const providerError = new Error('provider down');
         provider.generateContent.mockRejectedValue(providerError);
 
         // Act & Assert

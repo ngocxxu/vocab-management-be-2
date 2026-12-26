@@ -13,7 +13,9 @@ function buildRunner(overrides: { resolved?: Record<string, unknown>; resolveErr
     };
     const callLog = { record: jest.fn() };
     const logger = { warn: jest.fn(), info: jest.fn(), error: jest.fn() };
-    const runner = new AiTaskRunner(resolver as never, callLog as never, logger as never);
+    // The call gate is not under test here: it runs the call at once.
+    const gate = { run: async (_timeoutMs: number, _signal: AbortSignal | undefined, invoke: () => Promise<unknown>) => invoke() };
+    const runner = new AiTaskRunner(resolver as never, callLog as never, logger as never, gate as never);
 
     return { runner, resolver, callLog, logger };
 }

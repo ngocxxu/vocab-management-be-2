@@ -13,10 +13,19 @@ import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
 import { AttemptOutcome, VocabTrainerAttemptService } from '../../vocab-trainer/services/vocab-trainer-attempt.service';
 import { EQuestionType } from '../../vocab-trainer/utils';
 import { isAttemptApplied, isSupersededAttempt } from '../../vocab-trainer/utils/pass-rules.util';
+import { AiJobDispatcherService, type JobRef } from '../services/ai-job-dispatcher.service';
 import { AiService } from '../services/ai.service';
 import { GradingNotificationService } from '../services/grading-notification.service';
 import { VocabTrainerJobLockService } from '../services/vocab-trainer-job-lock.service';
-import { aiCallFailureKind, classifyAiJobFailure, mayRecordGradingFailure, recordGradingFailure, requireAllGraded, StaleAiJobError, withAiCallTimeout } from '../utils/ai-job.util';
+import {
+    AiJobCancelledError,
+    aiCallFailureKind,
+    classifyAiJobFailure,
+    mayRecordGradingFailure,
+    recordGradingFailure,
+    requireAllGraded,
+    StaleAiJobError,
+} from '../utils/ai-job.util';
 
 type ResultData = { explanation?: string; content?: string | null };
 
@@ -39,6 +48,7 @@ export class FillInBlankEvaluationProcessor {
         private readonly vocabMasteryService: VocabMasteryService,
         private readonly vocabTrainerAttempt: VocabTrainerAttemptService,
         private readonly gradingNotifications: GradingNotificationService,
+        private readonly dispatcher: AiJobDispatcherService,
     ) {}
 
     @Process({
@@ -48,56 +58,64 @@ export class FillInBlankEvaluationProcessor {
     public async processFillInBlankEvaluation(job: Job<FillInBlankEvaluationJobData>): Promise<object> {
         const { vocabTrainerId, evaluations, answerSubmissions, userId, lockToken } = job.data;
         const jobId = String(job.id ?? '');
+        const scope = { trainerId: vocabTrainerId, jobType: 'fill-in-blank' as const };
+        const ref: JobRef = { ...scope, userId, jobId, lockToken };
         // Bull counts the failed attempts so far, so this run is the next one.
         const attemptNumber = job.attemptsMade + 1;
         // The decision and the submit time were stored when the job was queued. This run applies them, it never decides again.
         const countsAsAttempt = job.data.countsAsAttempt ?? true;
         const submittedAt = new Date(job.data.submittedAt ?? job.timestamp);
+        const signal = this.dispatcher.beginRun(jobId);
 
         try {
-            const ownsLock = await this.vocabTrainerJobLockService.isOwner(userId, String(jobId), lockToken);
+            await this.dispatcher.throwIfCancelled(jobId);
+            const ownsLock = await this.vocabTrainerJobLockService.isOwner(scope, jobId, lockToken);
             if (!ownsLock) {
                 this.logger.warn(`Skipping stale fill-in-blank evaluation job ${jobId} for user ${userId}`);
                 throw new StaleAiJobError(jobId, userId);
             }
 
-            await this.vocabTrainerJobLockService.refreshLock(userId, lockToken, job.attemptsMade);
+            await this.vocabTrainerJobLockService.refreshLock(scope, lockToken, job.attemptsMade);
             this.logger.info(`Processing fill-in-blank evaluation job ${job.id} for user ${userId}`);
 
             // A retry after the attempt was applied must not call the AI or count again: it only re-sends the stored result.
             const current = await this.vocabTrainerRepository.findVocabTrainerByIdForUserMinimal(vocabTrainerId, userId);
             if (!current) {
                 this.logger.warn(`Trainer ${vocabTrainerId} was deleted before fill-in-blank job ${jobId} ran`);
-                return this.complete(userId, jobId, lockToken, { results: [], trainerDeleted: true });
+                return this.complete(ref, { results: [], trainerDeleted: true });
             }
             if (isAttemptApplied(current, submittedAt)) {
                 const stored = await this.vocabTrainerRepository.findResultsByTrainerId(vocabTrainerId);
-                return this.complete(userId, jobId, lockToken, { results: stored.map((row) => this.toResultPayload(row)) });
+                return this.complete(ref, { results: stored.map((row) => this.toResultPayload(row)) });
             }
             // A newer submit replaced this one: do not call the AI for it (the check under the row lock below is the guard).
             const latest = await this.vocabTrainerRepository.findAttemptByTrainerId(vocabTrainerId, userId);
             if (isSupersededAttempt(latest, submittedAt)) {
                 this.logger.warn(`Fill-in-blank job ${jobId} is superseded by a newer submit of trainer ${vocabTrainerId}: skipped`);
-                return this.complete(userId, jobId, lockToken, { results: [], superseded: true });
+                return this.complete(ref, { results: [], superseded: true });
             }
 
             this.notificationGateway.emitFillInBlankEvaluationProgress(userId, jobId, 'evaluating');
 
-            const evaluationResults = await withAiCallTimeout(
-                async (call) =>
-                    this.aiService.evaluateAllFillInBlankAnswers(
-                        evaluations.map((evaluation) => ({
-                            vocab: evaluation.vocab,
-                            userAnswer: evaluation.userAnswer,
-                            systemAnswer: evaluation.systemAnswer,
-                            questionType: evaluation.questionType,
-                        })),
-                        userId,
-                        job.data.locale,
-                        { jobId, attempt: attemptNumber },
-                        call,
-                    ),
-                'Fill-in-blank evaluation',
+            // No job-wide timeout: each grading batch has its own timeout inside the service. Each finished batch renews the lock and stores progress.
+            const evaluationResults = await this.aiService.evaluateAllFillInBlankAnswers(
+                evaluations.map((evaluation) => ({
+                    vocab: evaluation.vocab,
+                    userAnswer: evaluation.userAnswer,
+                    systemAnswer: evaluation.systemAnswer,
+                    questionType: evaluation.questionType,
+                })),
+                userId,
+                job.data.locale,
+                { jobId, attempt: attemptNumber },
+                {
+                    jobKey: `${vocabTrainerId}:${jobId}`,
+                    signal,
+                    isCancelled: async () => this.dispatcher.isCancelled(jobId),
+                    onBatchDone: async (progress) => {
+                        await this.vocabTrainerJobLockService.refreshLock(scope, lockToken, job.attemptsMade, progress);
+                    },
+                },
             );
             // A submitted answer with no result fails this attempt (retryable). Nothing is written from a guessed grade.
             const grades = requireAllGraded(evaluationResults, evaluations.length);
@@ -125,12 +143,15 @@ export class FillInBlankEvaluationProcessor {
                 throw new Error(`User ${userId} not found`);
             }
 
+            await this.dispatcher.throwIfCancelled(jobId);
             // Serializable with retry: a write conflict (P2034) runs this callback again. The AI call stays outside it, so it never repeats.
             const outcome = await this.vocabTrainerRepository.runSerializableWithRetry(async (tx): Promise<ApplyOutcome> => {
                 const trainer = await this.vocabTrainerRepository.lockAndFindForUpdate(tx, vocabTrainerId);
                 if (!trainer) {
                     return { kind: 'deleted' };
                 }
+                // Inside the row lock: a cancel that set its flag before this point stops the write (it rolls back).
+                await this.dispatcher.throwIfCancelled(jobId);
                 if (isAttemptApplied(trainer, submittedAt)) {
                     return { kind: 'already-applied' };
                 }
@@ -159,14 +180,14 @@ export class FillInBlankEvaluationProcessor {
 
             if (outcome.kind === 'deleted') {
                 this.logger.warn(`Trainer ${vocabTrainerId} was deleted while fill-in-blank job ${jobId} ran: nothing written`);
-                return this.complete(userId, jobId, lockToken, { ...completedResults, trainerDeleted: true });
+                return this.complete(ref, { ...completedResults, trainerDeleted: true });
             }
             if (outcome.kind === 'already-applied') {
-                return this.complete(userId, jobId, lockToken, completedResults);
+                return this.complete(ref, completedResults);
             }
             if (outcome.kind === 'superseded') {
                 this.logger.warn(`Fill-in-blank job ${jobId} was superseded while it ran: nothing written, no Pass counted`);
-                return this.complete(userId, jobId, lockToken, { results: [], superseded: true });
+                return this.complete(ref, { results: [], superseded: true });
             }
 
             await this.recordMastery(createResults, userId);
@@ -176,7 +197,7 @@ export class FillInBlankEvaluationProcessor {
                 await this.gradingNotifications.notifyGraded({ trainerId: vocabTrainerId, userId, trainerName: outcome.attempt.trainerName, examType: 'fill-in-blank' });
             }
 
-            return this.complete(userId, jobId, lockToken, completedResults);
+            return this.complete(ref, completedResults);
         } catch (error) {
             const errorMessage = error instanceof Error ? error.message : String(error);
             const { permanent, finalAttempt } = classifyAiJobFailure(job, error);
@@ -185,20 +206,24 @@ export class FillInBlankEvaluationProcessor {
             this.logger.error(`Fill-in-blank evaluation job ${jobId} attempt ${attemptNumber} failed: kind=${aiCallFailureKind(error)} error=${errorName} final=${finalAttempt}`);
 
             if (finalAttempt) {
-                // Written before the event, so a client that asks next sees grading_failed. It never blocks the lock release.
-                // A stale job writes only when no other job holds the user's lock: that job owns the submit now (#17).
-                if (await mayRecordGradingFailure(error, async () => this.vocabTrainerJobLockService.getActiveJob(userId))) {
+                const cancelled = error instanceof AiJobCancelledError;
+                // Written before the event, so a client that asks next sees grading_failed. It never blocks the slot release.
+                // A stale job writes only when no other job holds the trainer's lock: that job owns the submit now (#17).
+                // A cancelled grading is marked failed too, so the user can grade it again. No failure event is sent for a cancel.
+                if (await mayRecordGradingFailure(error, async () => this.vocabTrainerJobLockService.getActiveJob(scope))) {
                     const marked = await recordGradingFailure(
                         async () => this.vocabTrainerRepository.markAttemptGradingFailed(vocabTrainerId, userId, submittedAt),
                         this.logger,
                         jobId,
                     );
-                    if (marked) {
+                    if (marked && !cancelled) {
                         await this.gradingNotifications.notifyFailed({ trainerId: vocabTrainerId, userId, examType: 'fill-in-blank' });
                     }
                 }
-                this.notificationGateway.emitFillInBlankEvaluationProgress(userId, jobId, 'failed', { error: errorMessage });
-                await this.vocabTrainerJobLockService.releaseIfOwned(userId, lockToken);
+                if (!cancelled) {
+                    this.notificationGateway.emitFillInBlankEvaluationProgress(userId, jobId, 'failed', { error: errorMessage });
+                }
+                await this.dispatcher.finishJob(ref);
             } else {
                 this.notificationGateway.emitFillInBlankEvaluationProgress(userId, jobId, 'evaluating');
             }
@@ -207,14 +232,16 @@ export class FillInBlankEvaluationProcessor {
             }
 
             throw error;
+        } finally {
+            this.dispatcher.endRun(jobId);
         }
     }
 
-    /** Reports the result to the client, releases the user's job lock and returns the job's return value (served by the job-status endpoint). */
-    private async complete(userId: string, jobId: string, lockToken: string, payload: CompletedPayload): Promise<CompletedPayload> {
-        this.notificationGateway.emitFillInBlankEvaluationProgress(userId, jobId, 'completed', payload);
-        await this.vocabTrainerJobLockService.releaseIfOwned(userId, lockToken);
-        this.logger.info(`Fill-in-blank evaluation job ${jobId} completed successfully`);
+    /** Reports the result to the client, frees the job's slot and lock, and returns the job's return value (served by the job-status endpoint). */
+    private async complete(ref: JobRef, payload: CompletedPayload): Promise<CompletedPayload> {
+        this.notificationGateway.emitFillInBlankEvaluationProgress(ref.userId, ref.jobId, 'completed', payload);
+        await this.dispatcher.finishJob(ref);
+        this.logger.info(`Fill-in-blank evaluation job ${ref.jobId} completed successfully`);
 
         return payload;
     }

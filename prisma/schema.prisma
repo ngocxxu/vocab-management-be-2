@@ -326,6 +326,7 @@ model VocabTrainer {
   reminderRepeat        Int           @default(2) @map("reminder_repeat")
   reminderLastRemind    DateTime      @default(now()) @map("reminder_last_remind")
   lastExamSubmittedAt   DateTime?     @map("last_exam_submitted_at") @db.Timestamptz // Last time user submitted the exam at
+  questionsGeneratedAt  DateTime?     @map("questions_generated_at") @db.Timestamptz // When the saved questions were made. Older than lastExamSubmittedAt = stale (see isExamStale)
   // Classic reminder cycle (see docs/features/pass-counting.md). The CHECK ranges are hand-written in the migration.
   reminderSpacingDays   Int           @default(2) @map("reminder_spacing_days") // X: days until the next reminder, 2-30
   reminderMaxRepeat     Int           @default(6) @map("reminder_max_repeat") // T: Passes that complete the trainer, 3-20
@@ -879,4 +880,23 @@ model AiCallLog {
 
   @@index([createdAt])
   @@map("ai_call_log")
+}
+
+// Daily totals of ai_call_log, kept after the raw rows are purged. AiCallLogService fills the last few complete days each night.
+// Latency is an average over OK calls only: percentiles cannot be merged across days. The key is composite, so there is no id.
+model AiCallDailyRollup {
+  day            DateTime @map("day") @db.Date
+  task           String   @map("task")
+  provider       String   @map("provider")
+  model          String   @map("model")
+  calls          Int      @map("calls")
+  ok             Int      @map("ok")
+  timeout        Int      @map("timeout")
+  cancelled      Int      @map("cancelled")
+  rejected       Int      @map("rejected")
+  error          Int      @map("error")
+  okLatencyAvgMs Float?   @map("ok_latency_avg_ms")
+
+  @@id([day, task, provider, model])
+  @@map("ai_call_daily_rollup")
 }

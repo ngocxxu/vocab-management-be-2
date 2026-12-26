@@ -4,6 +4,7 @@ import { Injectable } from '@nestjs/common';
 import type { AiCallStatus } from '@prisma/client';
 import { AiTask } from '../constants/ai-task.constant';
 import { abortedCallStatus, classifyAiCallError } from '../utils/ai-call-status.util';
+import { AiCallGateService } from './ai-call-gate.service';
 import { AiCallLogService } from './ai-call-log.service';
 import { AiTaskResolver } from './ai-task-resolver.service';
 
@@ -26,6 +27,7 @@ export class AiTaskRunner {
         private readonly resolver: AiTaskResolver,
         private readonly callLog: AiCallLogService,
         private readonly logger: LoggerService,
+        private readonly gate: AiCallGateService,
     ) {}
 
     public async run<T>(task: AiTask, userId: string | undefined, call: AiCallOptions, invoke: (target: AiCallTarget) => Promise<T>): Promise<T> {
@@ -43,11 +45,14 @@ export class AiTaskRunner {
                 throw call.signal.reason;
             }
 
-            const result = await invoke({
-                provider: resolved.provider,
-                options: { signal: call.signal, timeoutMs: call.timeoutMs, model: resolved.model },
-                model,
-            });
+            // Every provider call takes a permit and an RPM slot (ai-call-gate). The caller's signal stops that wait.
+            const result = await this.gate.run(call.timeoutMs, call.signal, async () =>
+                invoke({
+                    provider: resolved.provider,
+                    options: { signal: call.signal, timeoutMs: call.timeoutMs, model: resolved.model },
+                    model,
+                }),
+            );
             if (call.signal?.aborted) {
                 status = abortedCallStatus(call.signal);
                 throw call.signal.reason;

@@ -108,9 +108,23 @@ All route through:
 ```
 POST /vocab-trainers
 → VocabTrainerService.create()
-  → VocabTrainerRepository.create() [with vocabAssignments]
-→ returns VocabTrainerDto
+  → splitVocabIdsIntoTrainers(ids, maxVocabsPerTrainer(mode))  [Classic and FSRS: 30 max]
+  → one pick over 30 words → balanced trainers named "<name> (i/n)" (31 words → 16 + 15)
+  → VocabTrainerRepository.create() [with vocabAssignments], one row per part
+→ returns VocabTrainerDto; over 30 words also returns splitTrainerIds (every part, in order)
 ```
+
+Word-list rules (shared by create, edit and remove):
+
+- Max 30 words per trainer. Create splits the pick; edit and remove never split.
+- Classic not yet submitted: words can change.
+- Classic already submitted (`lastExamSubmittedAt` set): words are locked. Any word change → 409.
+- FSRS: words can change. Kept words keep their cards and review history; removed words lose their cards.
+- Any word change clears the saved questions (`questionAnswers`). The next exam regenerates them.
+- An AI job running for the trainer → any word change → 409 (`AiConflictException`).
+- A legacy trainer over 30 words may shrink, but cannot grow. Growth past max(30, current count) → 400.
+- To add more words after the limit, create a new trainer.
+- The DTO field `wordsLocked` (true for a submitted Classic trainer) tells the FE to lock the word picker. Helper: `src/domains/vocab-trainer/utils/word-lock.util.ts`.
 
 **Start Exam (load questions)**
 
@@ -118,16 +132,21 @@ POST /vocab-trainers
 GET /vocab-trainers/:id/exam
 → VocabTrainerService.findOneAndExam()
 → If MULTIPLE_CHOICE or FILL_IN_BLANK_CHOICE:
-    → If no questions OR re-attempt: clear questionAnswers
-    → AiService.queueMultipleChoiceGeneration() / queueFillInBlankChoiceGeneration() → Bull
-    → returns trainer with jobId (questions come via WebSocket)
+    → If no questions, or the questions are stale (isExamStale: submitted after questionsGeneratedAt): clear questionAnswers
+    → AiService.queueMultipleChoiceGeneration() / queueFillInBlankChoiceGeneration() → per-trainer lock → dispatcher → Bull
+    → The processor saves questions and sets questionsGeneratedAt, so the next open does not build them again
+    → returns trainer with jobId and state (running or queued); questions come via WebSocket
     WebSocket events: multiple-choice-generation-progress / fill-in-blank-choice-generation-progress
-    (409 if the user's Exam job slot is held by another trainer or another kind of job)
+    (queued until the user has no running job and fewer than M jobs run; see docs/features/ai-job-dispatcher.md)
+    (no 409 for another trainer; the same trainer and type re-attaches to its running job)
 → If FILL_IN_THE_BLANK:
     → Build questions from vocab textSource/textTarget directly (no AI queue)
 → If TRANSLATION_AUDIO:
-    → Build dialogue via AiService.generateDialogueForVocabs()
+    → Build dialogue via AiService.generateDialogueForVocabs(), same stale rule as above (isExamStale)
     → returns trainer with dialogue
+
+List "Start Exam" button: shown when questions exist and are not stale (canOpenSavedQuestions → hasUsableQuestions).
+Helper: src/domains/vocab-trainer/utils/saved-questions.util.ts. It does not change lastExamSubmittedAt, which grading uses to stop double counts.
 ```
 
 **Submit Exam**
@@ -151,15 +170,15 @@ FILL_IN_BLANK_CHOICE:
 
 FILL_IN_THE_BLANK:
   → VocabTrainerService.submitFillInBlank()
-    → AiService.queueFillInBlankEvaluation() → user job lock; decideAttempt() stores countsAsAttempt + submittedAt in the job → Bull
+    → AiService.queueFillInBlankEvaluation() → per-trainer lock; decideAttempt() stores countsAsAttempt + submittedAt in the job → dispatcher → Bull
     → FillInBlankEvaluationProcessor applies the stored answer (a retry with the same submittedAt is a no-op)
     → returns trainer immediately; AI result via WebSocket
     WebSocket event: fill-in-blank-evaluation-progress  (status: evaluating | completed | failed)
 
 TRANSLATION_AUDIO:
   → VocabTrainerService.submitTranslationAudio()
-    → AiService.queueAudioEvaluation() → Bull
-    → returns SubmitTranslationAudioResponseDto immediately
+    → AiService.queueAudioEvaluation() → per-trainer lock → dispatcher → Bull
+    → returns SubmitTranslationAudioResponseDto immediately; FE goes back to the trainer list (grading state shown in the row)
     WebSocket event: audio-evaluation-progress  (status: evaluating | completed | failed)
     (GUEST role blocked from this type)
 ```
@@ -167,11 +186,20 @@ TRANSLATION_AUDIO:
 **Update Trainer / Reminder Settings**
 
 ```
-PUT /vocab-trainers/:id
+PUT /vocab-trainers/:id   (PATCH /vocab-trainers/:id is the same)
 → VocabTrainerService.update()
+  → vocabAssignmentIds (when sent and different from the current set): assertWordsEditable() → replaceVocabWords() in one transaction
+    → 400 over max(30, current count); 409 when locked or an AI job runs; no splitTrainerIds in the response
+    → saved questions cleared; FSRS: new words get cards, kept words keep theirs
   → status, reminderRepeat, reminderLastRemind are ignored (only an exam changes them)
   → reminderSpacingDays (X, 2-30) and reminderMaxRepeat (T, 3-20, not below the Passes earned) are saved (Classic only)
   → reminderDisabled → VocabTrainerReminderService.setRemindersEnabled() [cancel or plan the next reminder; hide reminder bells]
+
+DELETE /vocab-trainers/:id/vocabs/:vocabId  (remove one word)
+→ VocabTrainerService.removeVocab()
+  → 404 when the word is not in the trainer; assertWordsEditable(count - 1) → 409 when locked or an AI job runs
+  → one transaction: delete the word (FSRS cards cascade) and clear the saved questions
+  → syncFsrsReminder
 
 PATCH /vocab-trainers/:id/reminder-prompt  { continueReminders }
 → VocabTrainerReminderService.answerReminderPrompt()
@@ -184,6 +212,18 @@ DELETE /vocab-trainers/:id  (and POST /vocab-trainers/bulk/delete, max 100 ids)
 ```
 
 ---
+
+#### Cancel AI job
+
+```
+POST /vocab-trainers/:id/exam/jobs/:jobId/cancel
+→ VocabTrainerService.cancelExamJob()
+  → AiService.cancelJob() → AiJobDispatcherService.cancel()
+    queued:  removed from the user's pending list, trainer lock released
+    running: cancel flag set (ai:cancel:<jobId>), call aborted in this process, evaluation batch cache deleted (generation batches kept)
+  → queued audio or fill-in-blank submit: attempt marked grading_failed (regrade possible)
+  → returns { outcome: 'queued' | 'running' | 'unknown' }
+```
 
 ### AI Chat (Agentic)
 
@@ -213,7 +253,7 @@ Cancel flow:
 DELETE /chat/history OR cancel signal
 → ChatService.deleteHistory()
   → ChatMessageRepository.deleteAllByUser()
-  → Redis: set cancel flag (TTL 30s)
+  → Redis: set cancel flag (TTL 300s, CHAT_CANCEL_TTL_SECONDS)
   → AbortControllerRegistry.abort() [cancels in-flight AI call]
 ```
 
@@ -304,10 +344,13 @@ NotificationGateway — emits:
   - audio-evaluation-progress                  (evaluating | completed | failed)
   Clients must send `join-user-room` after connecting; events emitted before the join are not replayed.
 
-ChatGateway — emits:
-  - chat:token   (streaming AI response tokens)
-  - chat:done    (AI response complete)
-  - chat:action  (tool call in progress)
+ChatGateway — emits (src/domains/chat/gateway/chat-bot.gateway.ts):
+  - message_queued       (message accepted and queued)
+  - ai_tool_used         (tool call in progress)
+  - ai_confirm_required  (AI asks the user to confirm)
+  - ai_done              (AI response complete)
+  - ai_error             (error, with retryable flag and code)
+  - history_loaded       (chat history page)
 ```
 
 **Recover a missed progress event**
@@ -319,6 +362,20 @@ GET /vocab-trainers/:id/exam/jobs/:jobId
   data is the same payload the `completed` event carries (the processor returns it, Bull stores it).
   unknown = job expired, or it belongs to another user/trainer.
 Used by the FE result pages and exam loader when the socket drops or the event arrives early.
+Status also reports `queued` and `progress: { done, total }`. See `docs/features/ai-job-dispatcher.md`.
+
+**Cancel a queued or running job**
+
+```
+
+POST /vocab-trainers/:id/exam/jobs/:jobId/cancel
+→ AiQueueService.cancelJob()
+→ queued: remove from the user's pending list, release the trainer lock
+→ running: set cancel flag, abort the in-flight call, delete the job's evaluation batch cache, release the running slot
+→ a cancelled job never writes questionAnswers or grading results
+
+```
+
 ```
 
 ---
@@ -387,17 +444,16 @@ flowchart TD
 
 #### Token lifetime and revoke
 
-- Access token lifetime is 900 seconds (both the maximum and the implicit/hybrid setting in the Auth0 API). The backend checks the JWT locally, so an issued token keeps working until it expires even after a revoke.
+- Access token lifetime is set in the Auth0 API, not in this repo. The docs value is 900 seconds; this value was not checked in code. The backend checks the JWT locally, so an issued token keeps working until it expires even after a revoke.
 - Revoking the grant in Auth0 invalidates the refresh token. The client cannot get a new access token, so it must connect again (a new consent).
-- Max time a revoked client can still call the endpoint is the access token lifetime (15 minutes).
+- Max time a revoked client can still call the endpoint is the access token lifetime set in Auth0 (900 seconds per the Auth0 setting; not checked in code).
 
 ### Media Upload
 
 **Cloudinary**
 
 ```
-POST /cloudinary/upload
-→ CloudinaryController → CloudinaryService.upload()
-  → Cloudinary SDK upload (buffer)
-→ returns { url, publicId }
+GET /cloudinary/upload-signature (roles ADMIN, MEMBER)
+→ CloudinaryController → CloudinaryService
+→ returns a signature and parameters for a direct upload to Cloudinary
 ```

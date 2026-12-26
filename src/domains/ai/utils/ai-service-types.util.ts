@@ -17,8 +17,8 @@ type QueueJobIdentity = {
     queueName: VocabTrainerQueueName;
 };
 
-/** Decided under the user's job lock: the submit time of an audio job. */
-export type AudioAttemptDecision = { submittedAt: string };
+/** Decided under the user's job lock: whether the audio submit counts as an attempt, and its submit time. Same as fill-in-blank (#17). */
+export type AudioAttemptDecision = { countsAsAttempt: boolean; submittedAt: string };
 
 export type QueueAudioEvaluationParams = QueueJobIdentity & {
     locale?: AppLocale;
@@ -32,7 +32,7 @@ export type QueueAudioEvaluationParams = QueueJobIdentity & {
     userId: string;
     vocabTrainerId: string;
     /** Called only when this submit gets the user's job lock. A submit that joins the running job never calls it (#17). */
-    decideAttempt: () => AudioAttemptDecision;
+    decideAttempt: () => Promise<AudioAttemptDecision>;
     /** Writes the submit before the job is queued. Returns the undo, run when the queue step fails. */
     recordAttempt: (decision: AudioAttemptDecision) => Promise<AttemptUndo>;
 };

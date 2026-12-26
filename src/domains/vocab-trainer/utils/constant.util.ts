@@ -1,5 +1,5 @@
 import { Prisma, TrainerStatus } from '@prisma/client';
-import { EvaluateResult, VocabWithTextTargets, WordTestSelect } from './type.util';
+import { EvaluateResult, VocabWithTextTargets } from './type.util';
 
 export function getRandomElements<T extends { id: string }>(arr: T[], n: number, exclude: T): T[] {
     const filtered = arr.filter((item) => item.id !== exclude.id);
@@ -33,28 +33,34 @@ export const createQuestion = (vocab: VocabWithTextTargets, type: string, wrongV
     return { systemSelected, options, content, type };
 };
 
-export function evaluateMultipleChoiceAnswers(trainerId: string, wordTestSelects: WordTestSelect[], vocabIdMap?: Map<string, string>): EvaluateResult {
+/** One question of a choice exam: the answer the server stored for it, and the option the user picked. */
+export interface ChoiceAnswerCheck {
+    correctAnswer: string;
+    userSelected: string;
+}
+
+/**
+ * Scores a choice exam against the server's own answer key. A pick is right only when it equals this question's correct answer.
+ * The client never supplies the key, so it cannot make a wrong pick count.
+ */
+export function evaluateMultipleChoiceAnswers(trainerId: string, checks: ChoiceAnswerCheck[], vocabIdMap?: Map<string, string>): EvaluateResult {
     const createResults: Prisma.VocabTrainerResultCreateManyInput[] = [];
     let correctAnswers = 0;
 
-    for (const wordTest of wordTestSelects) {
-        let isCorrect = false;
-
-        const questionAnswer = wordTestSelects.find((answer) => answer.systemSelected === wordTest.userSelected);
-
-        isCorrect = questionAnswer?.systemSelected === wordTest.userSelected;
+    for (const check of checks) {
+        const isCorrect = check.userSelected.trim() === check.correctAnswer.trim();
 
         if (isCorrect) correctAnswers++;
 
-        const vocabId = vocabIdMap?.get(wordTest.systemSelected) || null;
+        const vocabId = vocabIdMap?.get(check.correctAnswer) || null;
 
         // Prepare data for batch insert
         createResults.push({
             vocabTrainerId: trainerId,
             vocabId,
             status: isCorrect ? TrainerStatus.PASSED : TrainerStatus.FAILED,
-            userSelected: wordTest.userSelected,
-            systemSelected: questionAnswer?.systemSelected ?? '',
+            userSelected: check.userSelected,
+            systemSelected: check.correctAnswer,
         } as Prisma.VocabTrainerResultCreateManyInput);
     }
 

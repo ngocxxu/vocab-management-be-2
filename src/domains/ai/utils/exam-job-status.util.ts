@@ -11,6 +11,8 @@ export interface ExamJobSnapshot {
     state: BullJobState | 'unknown';
     returnvalue?: unknown;
     failedReason?: string;
+    /** Batch progress from the job lock, when this job holds it. */
+    progress?: { done: number; total: number };
 }
 
 /** Maps a Bull job to the same status vocabulary the `*-progress` socket events use. */
@@ -29,5 +31,9 @@ export function toExamJobStatus(snapshot: ExamJobSnapshot | undefined, jobId: st
     }
 
     // waiting / active / delayed (backoff before a retry) / paused / stuck: still in progress.
-    return new ExamJobStatusDto({ jobId, status: GENERATION_QUEUES.has(snapshot.queueName) ? 'generating' : 'evaluating' });
+    return new ExamJobStatusDto({
+        jobId,
+        status: GENERATION_QUEUES.has(snapshot.queueName) ? 'generating' : 'evaluating',
+        progress: snapshot.progress,
+    });
 }

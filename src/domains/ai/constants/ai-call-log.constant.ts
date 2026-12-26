@@ -3,6 +3,8 @@ export const AI_CALL_LOG = {
     RETENTION_DAYS: 30,
     MAX_SUMMARY_DAYS: 30,
     DEFAULT_SUMMARY_DAYS: 7,
+    /** Each night the rollup refills the last this many complete days. A missed night is repaired within this window. */
+    ROLLUP_LOOKBACK_DAYS: 7,
 } as const;
 
 /**

@@ -2,7 +2,9 @@ import { ConfigModule } from '@/domains/platform/config/config.module';
 import { Module } from '@nestjs/common';
 import { AiProviderFactory } from './providers/ai-provider.factory';
 import { AiCallLogRepository } from './repositories/ai-call-log.repository';
+import { AiCallGateService } from './services/ai-call-gate.service';
 import { AiCallLogService } from './services/ai-call-log.service';
+import { AiDispatchSettingsService } from './services/ai-dispatch-settings.service';
 import { AiTaskResolver } from './services/ai-task-resolver.service';
 import { AiTaskRunner } from './services/ai-task-runner.service';
 import { AiTaskSummaryService } from './services/ai-task-summary.service';
@@ -13,7 +15,7 @@ import { AiTaskSummaryService } from './services/ai-task-summary.service';
  */
 @Module({
     imports: [ConfigModule],
-    providers: [AiProviderFactory, AiCallLogRepository, AiCallLogService, AiTaskResolver, AiTaskRunner, AiTaskSummaryService],
-    exports: [AiProviderFactory, AiCallLogService, AiTaskRunner, AiTaskSummaryService],
+    providers: [AiProviderFactory, AiCallLogRepository, AiCallLogService, AiTaskResolver, AiDispatchSettingsService, AiCallGateService, AiTaskRunner, AiTaskSummaryService],
+    exports: [AiProviderFactory, AiCallLogService, AiDispatchSettingsService, AiCallGateService, AiTaskRunner, AiTaskSummaryService],
 })
 export class AiCallModule {}

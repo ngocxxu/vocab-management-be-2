@@ -18,7 +18,7 @@ describe('AiFillInBlankGradingService exact match (th/ko)', () => {
 
     beforeEach(() => {
         jest.clearAllMocks();
-        service = new AiFillInBlankGradingService(logger as never, aiTaskRunner as never, languageNameService as never);
+        service = new AiFillInBlankGradingService(logger as never, aiTaskRunner as never, languageNameService as never, undefined as never);
     });
 
     const thaiVocab = (textTarget: string) => ({

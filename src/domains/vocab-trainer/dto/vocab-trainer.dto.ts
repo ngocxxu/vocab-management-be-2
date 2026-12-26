@@ -1,14 +1,25 @@
-import { ApiProperty } from '@nestjs/swagger';
+import type { TrainerQueueState } from '@/domains/ai/dto/active-vocab-trainer-job.dto';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { FsrsDirection, TrainerMode, TrainerStatus, VocabTrainer, VocabTrainerWord, VocabTrainerResult, QuestionType } from '@prisma/client';
 import { JsonValue } from '@prisma/client/runtime/library';
 import { shuffleArray } from '../utils';
 import { AttemptSummary, GradingStatus, REGRADE_LIMIT } from '../utils/attempt-snapshot.util';
 import { isReminderPromptPending, PASS_RULES } from '../utils/pass-rules.util';
+import { isExamStale } from '../utils/saved-questions.util';
+import { isWordsLocked } from '../utils/word-lock.util';
+import { FillInBlankChoiceQuestionDto } from './fill-in-blank-choice-question.dto';
 import { FillInBlankQuestionDto } from './fill-in-blank-question.dto';
 import { FlipCardQuestionDto } from './flip-card-question.dto';
 import { MultipleChoiceQuestionDto } from './multiple-choice-question.dto';
 import { VocabTrainerResultDto } from './vocab-trainer-result.dto';
 import { VocabTrainerWordDto } from './vocab-trainer-word.dto';
+
+/**
+ * True when the saved questions are the ones the exam opens with: some exist and they are not stale (see isExamStale).
+ * Same rule as GET exam, which regenerates stale questions. The list uses it to show Start exam, not Create test.
+ */
+const canOpenSavedQuestions = (entity: Pick<VocabTrainer, 'lastExamSubmittedAt' | 'questionsGeneratedAt'> & { questionAnswers?: JsonValue[] }): boolean =>
+    (entity.questionAnswers?.length ?? 0) > 0 && !isExamStale(entity);
 
 export class VocabTrainerDto {
     @ApiProperty({ description: 'Unique identifier for the vocab trainer' })
@@ -74,8 +85,14 @@ export class VocabTrainerDto {
     @ApiProperty({ description: 'FSRS: words that got no card because they have no translation yet (only set on create/update)', required: false, type: [String] })
     public fsrsSkippedVocabIds?: string[];
 
+    @ApiProperty({ description: 'Only on the response of a Classic create that was split: ids of every trainer made from the pick, in order', required: false, type: [String] })
+    public splitTrainerIds?: string[];
+
     @ApiProperty({ description: 'Time of the latest AI-graded submit (fill-in-blank or audio); null when there is none', nullable: true, type: Date })
     public lastSubmittedAt: Date | null;
+
+    @ApiProperty({ description: 'True when the words cannot change: a Classic test that was already submitted. Changing them is refused (409).', type: Boolean })
+    public wordsLocked: boolean;
 
     @ApiProperty({
         description: 'Grading state of the latest AI-graded submit. grading_failed can be regraded (see regradeCount). null when there is none',
@@ -86,6 +103,19 @@ export class VocabTrainerDto {
 
     @ApiProperty({ description: `How many regrades the latest submit has used (0 to ${REGRADE_LIMIT})` })
     public regradeCount: number;
+
+    @ApiPropertyOptional({
+        nullable: true,
+        type: Object,
+        description:
+            'Queue state of the active AI job of the caller: `queued` (with estimateSeconds) or `running` (with progress). null when no job is active. Set by the list only.',
+    })
+    public queue: TrainerQueueState | null = null;
+
+    @ApiProperty({
+        description: 'True when the saved questions are ready to take (none submitted since they were made). The list uses it to show Start exam instead of Create test.',
+    })
+    public hasUsableQuestions: boolean;
 
     @ApiProperty({ description: 'User ID', example: 'string' })
     public userId: string;
@@ -134,6 +164,7 @@ export class VocabTrainerDto {
     ) {
         const isMultipleChoice = entity.questionType === QuestionType.MULTIPLE_CHOICE;
         const isFillInBlank = entity.questionType === QuestionType.FILL_IN_THE_BLANK;
+        const isFillInBlankChoice = entity.questionType === QuestionType.FILL_IN_BLANK_CHOICE;
         const isTranslationAudio = entity.questionType === QuestionType.TRANSLATION_AUDIO;
 
         this.id = entity.id;
@@ -163,8 +194,10 @@ export class VocabTrainerDto {
         this.results = entity.results?.map((r) => new VocabTrainerResultDto(r));
         this.jobId = entity.jobId;
         this.lastSubmittedAt = entity.attempt?.submittedAt ?? null;
+        this.wordsLocked = isWordsLocked(entity);
         this.gradingStatus = (entity.attempt?.gradingStatus as GradingStatus | undefined) ?? null;
         this.regradeCount = entity.attempt?.regradeCount ?? 0;
+        this.hasUsableQuestions = canOpenSavedQuestions(entity);
 
         if (isTranslationAudio) {
             this.questionAnswers = entity.questionAnswers as Array<{
@@ -179,6 +212,8 @@ export class VocabTrainerDto {
                               return new MultipleChoiceQuestionDto(q as unknown as MultipleChoiceQuestionDto);
                           } else if (isFillInBlank) {
                               return new FillInBlankQuestionDto(q as unknown as FillInBlankQuestionDto);
+                          } else if (isFillInBlankChoice) {
+                              return new FillInBlankChoiceQuestionDto(q as unknown as FillInBlankChoiceQuestionDto);
                           } else {
                               return new FlipCardQuestionDto(q as unknown as FlipCardQuestionDto);
                           }

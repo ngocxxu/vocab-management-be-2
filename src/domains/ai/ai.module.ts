@@ -26,6 +26,8 @@ import { AiModelCatalogRepository } from './repositories';
 import { AiAudioService } from './services/ai-audio.service';
 import { AiFillInBlankChoiceService } from './services/ai-fill-in-blank-choice.service';
 import { AiFillInBlankGradingService } from './services/ai-fill-in-blank-grading.service';
+import { AiJobDispatcherService } from './services/ai-job-dispatcher.service';
+import { AiJobDispatcherTick } from './services/ai-job-dispatcher.tick';
 import { AiLanguageNameService } from './services/ai-language-name.service';
 import { AiModelCatalogService } from './services/ai-model-catalog.service';
 import { AiMultipleChoiceService } from './services/ai-multiple-choice.service';
@@ -71,6 +73,8 @@ import { VocabTrainerJobLockService } from './services/vocab-trainer-job-lock.se
         AiTranslationEvaluationService,
         VocabTrainerJobLockService,
         GradingNotificationService,
+        AiJobDispatcherService,
+        AiJobDispatcherTick,
         AiQueueService,
         AiService,
         AudioEvaluationProcessor,

@@ -1,9 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger';
 
+/** A question as the client sees it. The correct answer is not sent: the server grades against its stored key. */
 export class MultipleChoiceQuestionDto {
-    @ApiProperty({ description: 'Correct answer label', example: 'A' })
-    public correctAnswer: string;
-
     @ApiProperty({ description: 'Type of question', enum: ['textSource', 'textTarget'] })
     public type: 'textSource' | 'textTarget';
 
@@ -30,7 +28,6 @@ export class MultipleChoiceQuestionDto {
     }>;
 
     public constructor(entity: MultipleChoiceQuestionDto) {
-        this.correctAnswer = entity.correctAnswer;
         this.type = entity.type;
         this.content = entity.content;
         this.options = entity.options;

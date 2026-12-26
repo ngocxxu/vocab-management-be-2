@@ -21,7 +21,7 @@ describe('AiFillInBlankGradingService prompt', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         generateContent.mockResolvedValue(reply);
-        service = new AiFillInBlankGradingService(logger as never, aiTaskRunner as never, languageNameService as never);
+        service = new AiFillInBlankGradingService(logger as never, aiTaskRunner as never, languageNameService as never, undefined as never);
     });
 
     // A sentence-length Korean answer: not an exact-match case, so it goes to the AI prompt.

@@ -213,6 +213,26 @@ export class VocabTrainerRepository extends BaseRepository {
         return this.client(tx).vocabTrainer.findUnique({ where: { id } });
     }
 
+    /**
+     * The distinct source and target words of the trainer's vocabs, read inside the caller's transaction.
+     * A dialogue job uses it to check that its dialogue still matches the words. Null for a missing trainer.
+     */
+    public async findAssignedWordsInTx(tx: Prisma.TransactionClient, trainerId: string): Promise<{ sourceWords: string[]; targetWords: string[] } | null> {
+        const trainer = await tx.vocabTrainer.findUnique({
+            where: { id: trainerId },
+            select: { vocabAssignments: { select: { vocab: { select: { textSource: true, textTargets: { select: { textTarget: true } } } } } } },
+        });
+        if (!trainer) {
+            return null;
+        }
+
+        const vocabs = trainer.vocabAssignments.map((assignment) => assignment.vocab);
+        return {
+            sourceWords: [...new Set(vocabs.map((vocab) => vocab.textSource))],
+            targetWords: [...new Set(vocabs.flatMap((vocab) => vocab.textTargets.map((target) => target.textTarget)))],
+        };
+    }
+
     /** The trainer only when this user owns it. Null for a missing trainer or another user's trainer. */
     public async findVocabTrainerByIdForUserMinimal(id: string, userId: string, tx?: Prisma.TransactionClient): Promise<VocabTrainer | null> {
         return this.client(tx).vocabTrainer.findFirst({ where: { id, userId } });

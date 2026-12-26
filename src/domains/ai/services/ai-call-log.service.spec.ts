@@ -7,7 +7,7 @@ jest.mock('@/shared/utils/sentry.util', () => ({ captureSentryException: jest.fn
 const entry: AiCallLogInput = { task: 'chat', provider: 'groq', model: 'llama-test', status: 'OK', latencyMs: 120 };
 
 function buildService(createImpl: jest.Mock = jest.fn().mockResolvedValue(undefined)) {
-    const repository = { create: createImpl, deleteCreatedBefore: jest.fn().mockResolvedValue(3) };
+    const repository = { create: createImpl, deleteCreatedBefore: jest.fn().mockResolvedValue(3), upsertDailyRollup: jest.fn().mockResolvedValue(2) };
     const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
     const service = new AiCallLogService(repository as never, logger as never);
 
@@ -81,6 +81,56 @@ describe('AiCallLogService.purgeOnSchedule', () => {
 
         // Act & Assert
         await expect(service.purgeOnSchedule()).resolves.toBeUndefined();
+        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('db down'));
+    });
+});
+
+describe('AiCallLogService.rollupRecentDays', () => {
+    it('rolls up each complete UTC day of the lookback window, yesterday first', async () => {
+        // Arrange
+        const { service, repository } = buildService();
+
+        // Act
+        const written = await service.rollupRecentDays(new Date('2026-12-24T10:00:00.000Z'));
+
+        // Assert
+        expect(repository.upsertDailyRollup).toHaveBeenCalledTimes(7);
+        expect(repository.upsertDailyRollup.mock.calls[0]).toEqual(['2026-12-23']);
+        expect(repository.upsertDailyRollup.mock.calls[6]).toEqual(['2026-12-17']);
+        expect(written).toBe(14);
+    });
+
+    it('never rolls up the current day, which is still open', async () => {
+        // Arrange
+        const { service, repository } = buildService();
+
+        // Act
+        await service.rollupRecentDays(new Date('2026-12-24T23:59:59.000Z'));
+
+        // Assert
+        expect(repository.upsertDailyRollup).not.toHaveBeenCalledWith('2026-12-24');
+    });
+});
+
+describe('AiCallLogService.rollupOnSchedule', () => {
+    it('logs how many daily rows the scheduled rollup wrote', async () => {
+        // Arrange
+        const { service, logger } = buildService();
+
+        // Act
+        await service.rollupOnSchedule();
+
+        // Assert
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('wrote 14 daily rows'));
+    });
+
+    it('does not throw when the rollup fails, and logs it', async () => {
+        // Arrange
+        const { service, repository, logger } = buildService();
+        repository.upsertDailyRollup.mockRejectedValue(new Error('db down'));
+
+        // Act & Assert
+        await expect(service.rollupOnSchedule()).resolves.toBeUndefined();
         expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('db down'));
     });
 });

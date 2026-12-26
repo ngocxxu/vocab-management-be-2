@@ -31,6 +31,35 @@ describe('ConfigPipe AI model keys', () => {
     });
 });
 
+describe('ConfigPipe AI dispatcher limits (B12)', () => {
+    const LIMIT_RULES: Array<[string, number, number]> = [
+        ['ai.jobs.maxRunning', 1, 20],
+        ['ai.calls.maxConcurrent', 1, 50],
+        ['ai.calls.maxPerMinute', 1, 600],
+    ];
+
+    it.each(LIMIT_RULES)('%s accepts the bounds of its range', (key, min, max) => {
+        expect(createPipe(key).transform({ value: min })).toEqual({ value: min });
+        expect(createPipe(key).transform({ value: max })).toEqual({ value: max });
+    });
+
+    it.each(LIMIT_RULES)('%s rejects a value above its range', (key, _min, max) => {
+        expect(() => createPipe(key).transform({ value: max + 1 })).toThrow(HttpException);
+    });
+
+    it.each(LIMIT_RULES)('%s rejects a value below its range', (key, min) => {
+        expect(() => createPipe(key).transform({ value: min - 1 })).toThrow(HttpException);
+    });
+
+    it.each(LIMIT_RULES)('%s rejects a fraction', (key) => {
+        expect(() => createPipe(key).transform({ value: 2.5 })).toThrow(HttpException);
+    });
+
+    it.each(LIMIT_RULES)('%s rejects a non-number', (key) => {
+        expect(() => createPipe(key).transform({ value: 'four' })).toThrow(HttpException);
+    });
+});
+
 describe('ConfigPipe AI task keys', () => {
     const taskKey = (task: string): string => `${AI_TASK_CONFIG_PREFIX}${task}`;
 

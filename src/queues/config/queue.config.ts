@@ -1,3 +1,4 @@
+import { AI_BULL_CONCURRENCY } from '@/domains/ai/constants/ai-dispatch.constant';
 import { VOCAB_TRAINER_AI_CONFIG } from '@/domains/ai/constants/vocab-trainer-job.constants';
 import { EReminderType } from '@/domains/reminder/utils';
 import type { JobOptions } from 'bull';
@@ -17,7 +18,7 @@ const exponentialBackoff: JobOptions['backoff'] = {
 
 export const QUEUE_CONFIG: Record<EReminderType, QueueWorkerConfig> = {
     [EReminderType.AUDIO_EVALUATION]: {
-        concurrency: 2,
+        concurrency: AI_BULL_CONCURRENCY,
         defaultJobOptions: {
             timeout: AI_JOB_TIMEOUT_MS,
             attempts: 3,
@@ -27,9 +28,9 @@ export const QUEUE_CONFIG: Record<EReminderType, QueueWorkerConfig> = {
         },
     },
     [EReminderType.MULTIPLE_CHOICE_GENERATION]: {
-        concurrency: 2,
+        concurrency: AI_BULL_CONCURRENCY,
         defaultJobOptions: {
-            timeout: AI_JOB_TIMEOUT_MS,
+            // No job-wide timeout: the service caps each AI batch call itself, and the job can take as many batches as the word count needs.
             attempts: 3,
             backoff: exponentialBackoff,
             removeOnComplete: 100,
@@ -37,7 +38,7 @@ export const QUEUE_CONFIG: Record<EReminderType, QueueWorkerConfig> = {
         },
     },
     [EReminderType.DIALOGUE_GENERATION]: {
-        concurrency: 2,
+        concurrency: AI_BULL_CONCURRENCY,
         defaultJobOptions: {
             timeout: AI_JOB_TIMEOUT_MS,
             attempts: 3,
@@ -47,9 +48,9 @@ export const QUEUE_CONFIG: Record<EReminderType, QueueWorkerConfig> = {
         },
     },
     [EReminderType.FILL_IN_BLANK_CHOICE_GENERATION]: {
-        concurrency: 2,
+        concurrency: AI_BULL_CONCURRENCY,
         defaultJobOptions: {
-            timeout: AI_JOB_TIMEOUT_MS,
+            // No job-wide timeout: the service caps each AI batch call itself, and the job can take as many batches as the word count needs.
             attempts: 3,
             backoff: exponentialBackoff,
             removeOnComplete: 100,
@@ -57,9 +58,9 @@ export const QUEUE_CONFIG: Record<EReminderType, QueueWorkerConfig> = {
         },
     },
     [EReminderType.FILL_IN_BLANK_EVALUATION]: {
-        concurrency: 1,
+        concurrency: AI_BULL_CONCURRENCY,
         defaultJobOptions: {
-            timeout: AI_JOB_TIMEOUT_MS,
+            // No job-wide timeout: the service caps each AI grading batch itself, and the job can take as many batches as the answer count needs.
             attempts: 3,
             backoff: exponentialBackoff,
             removeOnComplete: 100,

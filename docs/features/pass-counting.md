@@ -78,7 +78,8 @@ SchedulerPollerService → EmailProcessor.handleReminderScheduleEmail()
 - **The fail streak counts counted attempts only.** A repeat during a pending reminder does not move it. This keeps the prompt tied to reminder cycles.
 - **Completion still removes the trainer row**, as before. The completion bell is created after the commit.
 - **Mastery stays best effort** and runs after the commit on both paths.
-- **Older AI jobs** (queued before #42, without `countsAsAttempt` or `submittedAt`) are applied as counted, at the job time.
+- **Older AI jobs** (queued before #42, without `countsAsAttempt` or `submittedAt`) are applied as counted, at the job time. Exception: an older audio job has no `countsAsAttempt` and is applied as not counted, because audio stored `countsAsAttempt: false` before #17.
+- **Audio counts a Pass like fill-in-blank (#17).** The audio submit decides under the user's job lock, stores the count in the row and in the job, and the grader applies it in the same transaction as the result. A score of 70 or more is PASSED, lower is FAILED (`PASS_SCORE` in `audio-evaluation.processor.ts`). A regrade reuses the stored count.
 
 ## Not changed
 

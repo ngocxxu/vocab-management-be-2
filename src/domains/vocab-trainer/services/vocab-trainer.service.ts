@@ -1,3 +1,4 @@
+import type { TrainerQueueState } from '../../ai/dto/active-vocab-trainer-job.dto';
 import { LoggerService, PaginationDto } from '@/shared';
 import { getOrderBy, getPagination } from '@/shared/utils';
 import type { AppLocale } from '@/shared/utils/locale.util';
@@ -11,6 +12,7 @@ import { FsrsRepository } from '../../vocab/repositories/fsrs.repository';
 import { VocabMasteryService } from '../../vocab/services/vocab-mastery.service';
 import {
     CloneVocabTrainerInput,
+    ExamJobCancelDto,
     ExamJobStatusDto,
     ReminderPromptInput,
     SubmitExamBodyInput,
@@ -26,19 +28,24 @@ import {
 } from '../dto';
 import { SubmitTranslationAudioResponseDto } from '../dto/submit-translation-audio-response.dto';
 import { VocabTrainerBadRequestException, VocabTrainerNotFoundException, VocabTrainerWordNotFoundException } from '../exceptions';
+import { VocabTrainerConflictException } from '../exceptions/vocab-trainer-conflict.exception';
 import { VocabTrainerMapper } from '../mappers';
 import { VocabTrainerRepository } from '../repositories';
 import {
     buildVocabIdMap,
     EQuestionType,
     evaluateMultipleChoiceAnswers,
-    toAnswerSubmissions,
+    pairFillInBlankAnswers,
+    StoredFillInBlankQuestion,
     toFillInBlankEvaluations,
     VocabTrainerWithTypedAnswers,
     VocabWithTextTargets,
 } from '../utils';
+import { maxVocabsPerTrainer, splitVocabIdsIntoTrainers } from '../utils/classic-split.util';
 import { assertTrainerUpdateAllowed, assertValidTrainerCreate } from '../utils/fsrs-trainer-rules';
 import { assertReminderSettings } from '../utils/pass-rules.util';
+import { isExamStale } from '../utils/saved-questions.util';
+import { isWordsLocked } from '../utils/word-lock.util';
 import { FsrsDefaultsService } from './fsrs-defaults.service';
 import { VocabTrainerAttemptService } from './vocab-trainer-attempt.service';
 import { VocabTrainerReminderService } from './vocab-trainer-reminder.service';
@@ -49,6 +56,16 @@ export interface FlipCardQuestion {
     frontLanguageCode: string;
     backLanguageCode: string;
 }
+
+/** Vocab ids a trainer already holds. */
+const assignedVocabIds = (trainer: VocabTrainer): string[] =>
+    ((trainer as VocabTrainer & { vocabAssignments?: Array<{ vocabId: string }> }).vocabAssignments ?? []).map((assignment) => assignment.vocabId);
+
+/** True when both lists hold the same ids, in any order. Both lists must be free of duplicates. */
+const isSameVocabSet = (ids: string[], other: string[]): boolean => {
+    const otherSet = new Set(other);
+    return ids.length === otherSet.size && ids.every((id) => otherSet.has(id));
+};
 
 @Injectable()
 export class VocabTrainerService {
@@ -81,7 +98,13 @@ export class VocabTrainerService {
         const orderBy = getOrderBy(query.sortBy, query.sortOrder, 'createdAt') as Prisma.VocabTrainerOrderByWithRelationInput;
 
         const { totalItems, trainers } = await this.vocabTrainerRepository.findWithPagination(query, userId, skip, take, orderBy);
-        const items = this.vocabTrainerMapper.toResponseList(trainers);
+        const queueStates = userId
+            ? await this.aiService.getQueueStatesForTrainers(
+                  userId,
+                  trainers.map((trainer) => trainer.id),
+              )
+            : new Map<string, TrainerQueueState>();
+        const items = this.vocabTrainerMapper.toResponseList(trainers, queueStates);
         return this.vocabTrainerMapper.toPaginated(items, totalItems, page, pageSize);
     }
 
@@ -115,7 +138,7 @@ export class VocabTrainerService {
 
             // Check if questions already exist
             const isQuestionAnswersExist = trainer.questionAnswers && Array.isArray(trainer.questionAnswers) && trainer.questionAnswers.length > 0;
-            const shouldRegenerateQuestions = isQuestionAnswersExist && trainer.lastExamSubmittedAt !== null;
+            const shouldRegenerateQuestions = isQuestionAnswersExist && isExamStale(trainer);
 
             if (shouldRegenerateQuestions) {
                 await this.vocabTrainerRepository.updateVocabTrainerFields(trainer.id, {
@@ -148,7 +171,7 @@ export class VocabTrainerService {
 
             // Check if questions already exist
             const isQuestionAnswersExist = trainer.questionAnswers && Array.isArray(trainer.questionAnswers) && trainer.questionAnswers.length > 0;
-            const shouldRegenerateQuestions = isQuestionAnswersExist && trainer.lastExamSubmittedAt !== null;
+            const shouldRegenerateQuestions = isQuestionAnswersExist && isExamStale(trainer);
 
             if (shouldRegenerateQuestions) {
                 await this.vocabTrainerRepository.updateVocabTrainerFields(trainer.id, {
@@ -270,7 +293,7 @@ export class VocabTrainerService {
 
                 // Same rule as the multiple-choice questions: generate when missing, or again after a submit.
                 const isDialogueExist = Array.isArray(trainer.questionAnswers) && trainer.questionAnswers.length > 0;
-                const shouldRegenerateDialogue = isDialogueExist && trainer.lastExamSubmittedAt !== null;
+                const shouldRegenerateDialogue = isDialogueExist && isExamStale(trainer);
 
                 if (targetLanguageWords.length === 0) {
                     trainer.questionAnswers = [];
@@ -316,6 +339,19 @@ export class VocabTrainerService {
         return this.aiService.getExamJobStatus(userId, vocabTrainerId, jobId);
     }
 
+    /**
+     * Cancels a queued or running exam job of this user and trainer. A queued grading never runs, so its submit is marked
+     * grading_failed here; the user can then grade it again. A running grading is marked by its processor.
+     */
+    public async cancelExamJob(userId: string, vocabTrainerId: string, jobId: string): Promise<ExamJobCancelDto> {
+        const result = await this.aiService.cancelJob(userId, vocabTrainerId, jobId);
+        if (result.outcome === 'queued' && (result.jobType === 'audio' || result.jobType === 'fill-in-blank') && result.submittedAt) {
+            await this.vocabTrainerRepository.markAttemptGradingFailed(vocabTrainerId, userId, new Date(result.submittedAt));
+        }
+
+        return new ExamJobCancelDto({ outcome: result.outcome });
+    }
+
     public async submitFillInBlank(id: string, input: SubmitFillInBlankInput, user: User, locale?: AppLocale): Promise<VocabTrainerDto> {
         const trainer = await this.vocabTrainerRepository.findByIdWithVocabsAndResults(id, user.id);
 
@@ -328,56 +364,24 @@ export class VocabTrainerService {
         if (!wordTestInputs?.length) {
             throw new VocabTrainerBadRequestException('wordTestInputs is required for fill in the blank');
         }
-        // One entry per question, with the question text (null when absent). Kept in the snapshot and the job, never graded (#17).
-        const answerSubmissions = toAnswerSubmissions(wordTestInputs);
+        // The server's stored questions are the answer key (#17). The client's systemAnswer is never read; one answer per question, in order.
+        const storedQuestions = (trainer.questionAnswers ?? []) as unknown as StoredFillInBlankQuestion[];
+        if (storedQuestions.length !== wordTestInputs.length) {
+            throw new VocabTrainerBadRequestException('wordTestInputs must have one answer per question of this exam');
+        }
 
         const trainerWithVocabs = trainer as VocabTrainer & {
             vocabAssignments: Array<{ vocab: VocabWithTextTargets }>;
         };
-
-        const evaluationsToProcess: Array<{
-            answerSubmission: (typeof wordTestInputs)[number];
-            vocab: VocabWithTextTargets;
-            answerType: 'textSource' | 'textTarget';
-        }> = [];
-
-        for (const answerSubmission of wordTestInputs) {
-            let matchedVocabAssignment = null;
-            let answerType: 'textSource' | 'textTarget' = 'textTarget';
-
-            for (const vocabAssignment of trainerWithVocabs.vocabAssignments) {
-                const vocabItem = vocabAssignment.vocab;
-
-                if (vocabItem.textSource === answerSubmission.systemAnswer) {
-                    matchedVocabAssignment = vocabAssignment;
-                    answerType = 'textTarget';
-                    break;
-                }
-
-                if (vocabItem.textTargets && vocabItem.textTargets.length > 0) {
-                    const matchingTextTarget = vocabItem.textTargets.find((textTarget: { textTarget: string }) => textTarget.textTarget === answerSubmission.systemAnswer);
-                    if (matchingTextTarget) {
-                        matchedVocabAssignment = vocabAssignment;
-                        answerType = 'textSource';
-                        break;
-                    }
-                }
-            }
-
-            if (!matchedVocabAssignment) {
-                this.logger.warn(`Could not find vocab for systemAnswer "${answerSubmission.systemAnswer}"`);
-                continue;
-            }
-
-            evaluationsToProcess.push({
-                answerSubmission,
-                vocab: matchedVocabAssignment.vocab,
-                answerType,
-            });
+        const vocabs = trainerWithVocabs.vocabAssignments.map((vocabAssignment) => vocabAssignment.vocab);
+        // Answers are kept in the snapshot and the job, one per question. The content is display only, never graded.
+        const { answerSubmissions, items, unmatched } = pairFillInBlankAnswers(storedQuestions, wordTestInputs, vocabs);
+        if (unmatched > 0) {
+            this.logger.warn(`${unmatched} fill-in-blank question(s) skipped: vocab no longer assigned to trainer ${trainer.id}`);
         }
 
-        if (evaluationsToProcess.length > 0) {
-            const evaluations = toFillInBlankEvaluations(evaluationsToProcess);
+        if (items.length > 0) {
+            const evaluations = toFillInBlankEvaluations(items);
 
             const { jobId } = await this.aiService.queueFillInBlankEvaluation({
                 locale,
@@ -474,7 +478,7 @@ export class VocabTrainerService {
             vocabTrainerId: trainer.id,
             jobType: 'audio',
             queueName: 'audio-evaluation',
-            // Under the user's job lock, and only when this submit starts the job. Audio never counts a Pass (#17).
+            // Under the user's job lock, and only when this submit starts the job. The count is decided there, as for fill-in-blank (#17).
             ...this.vocabTrainerAttempt.audioHooks(trainer.id, user.id, {
                 locale,
                 fileId,
@@ -511,6 +515,10 @@ export class VocabTrainerService {
         assertValidTrainerCreate(input);
         assertReminderSettings(input, { mode: input.mode ?? TrainerMode.CLASSIC });
         await this.assertVocabsOwned(input.vocabAssignmentIds ?? [], userId);
+        const groups = splitVocabIdsIntoTrainers([...new Set(input.vocabAssignmentIds ?? [])], maxVocabsPerTrainer(input.mode));
+        if (groups.length > 1) {
+            return this.createSplitTrainers(input, userId, groups);
+        }
         if (input.mode === TrainerMode.FSRS) {
             return this.createFsrsTrainer(input, userId);
         }
@@ -538,6 +546,9 @@ export class VocabTrainerService {
 
         assertTrainerUpdateAllowed(input, existing);
         assertReminderSettings(input, existing);
+        if (input.questionType !== undefined && input.questionType !== existing.questionType) {
+            await this.assertNoActiveAiJob(existing);
+        }
 
         const { vocabAssignmentIds, reminderDisabled, ...trainerData } = input;
         const remindersToggled = reminderDisabled !== undefined && reminderDisabled !== existing.reminderDisabled;
@@ -546,24 +557,11 @@ export class VocabTrainerService {
         if (vocabAssignmentIds !== undefined) {
             await this.assertVocabsOwned(vocabAssignmentIds, existing.userId);
             const uniqueVocabIds = [...new Set(vocabAssignmentIds)];
-
-            await this.vocabTrainerRepository.inTransaction(async (tx) => {
-                const trainerWithAssignments = await this.vocabTrainerRepository.replaceVocabTrainerWordAssignments(
-                    tx,
-                    id,
-                    this.vocabTrainerMapper.toScalarPatch(trainerData, existing),
-                    existing,
-                    uniqueVocabIds,
-                );
-
-                if (!trainerWithAssignments) {
-                    throw new VocabTrainerNotFoundException(id);
-                }
-
-                if (existing.mode === TrainerMode.FSRS) {
-                    skippedVocabIds = await this.enrollFsrsCards(tx, trainerWithAssignments, uniqueVocabIds);
-                }
-            });
+            const wordsChanged = !isSameVocabSet(uniqueVocabIds, assignedVocabIds(existing));
+            if (wordsChanged) {
+                await this.assertWordsEditable(existing, uniqueVocabIds.length);
+            }
+            skippedVocabIds = await this.replaceVocabWords(id, existing, trainerData, uniqueVocabIds, wordsChanged);
         } else {
             await this.vocabTrainerRepository.update(id, this.vocabTrainerMapper.buildUpdateInput(trainerData, existing));
         }
@@ -582,7 +580,6 @@ export class VocabTrainerService {
         if (skippedVocabIds !== undefined) {
             dto.fsrsSkippedVocabIds = skippedVocabIds;
         }
-
         return dto;
     }
 
@@ -673,7 +670,20 @@ export class VocabTrainerService {
             throw new VocabTrainerNotFoundException(trainerId);
         }
 
-        const removed = await this.vocabTrainerRepository.inTransaction(async (tx) => this.vocabTrainerRepository.deleteTrainerWord(tx, trainerId, vocabId));
+        if (!assignedVocabIds(existing).includes(vocabId)) {
+            throw new VocabTrainerWordNotFoundException(trainerId, vocabId);
+        }
+        await this.assertWordsEditable(existing, assignedVocabIds(existing).length - 1);
+
+        // The saved questions were made with this word, so they are cleared in the same transaction.
+        const removed = await this.vocabTrainerRepository.inTransaction(async (tx) => {
+            const count = await this.vocabTrainerRepository.deleteTrainerWord(tx, trainerId, vocabId);
+            if (count > 0) {
+                await this.vocabTrainerRepository.updateVocabTrainerFields(trainerId, { questionAnswers: [] }, tx);
+            }
+
+            return count;
+        });
         if (removed === 0) {
             throw new VocabTrainerWordNotFoundException(trainerId, vocabId);
         }
@@ -718,10 +728,16 @@ export class VocabTrainerService {
             throw new VocabTrainerBadRequestException('wordTestSelects is required for choice-based exam');
         }
 
-        const vocabIdMap = buildVocabIdMap(trainer.questionAnswers, trainer.vocabAssignments);
+        // The server's stored questions are the answer key. Answers are matched to them by position: one per question, in order.
+        const storedQuestions = (trainer.questionAnswers ?? []) as unknown as Array<{ correctAnswer: string }>;
+        if (storedQuestions.length !== wordTestSelects.length) {
+            throw new VocabTrainerBadRequestException('wordTestSelects must have one answer per question of this exam');
+        }
 
-        // Use the utility function for answer evaluation
-        const { createResults, correctAnswers } = evaluateMultipleChoiceAnswers(trainer.id, wordTestSelects, vocabIdMap);
+        const vocabIdMap = buildVocabIdMap(trainer.questionAnswers, trainer.vocabAssignments);
+        const checks = storedQuestions.map((question, index) => ({ correctAnswer: question.correctAnswer, userSelected: wordTestSelects[index].userSelected }));
+
+        const { createResults, correctAnswers } = evaluateMultipleChoiceAnswers(trainer.id, checks, vocabIdMap);
 
         const totalQuestions = wordTestSelects.length;
         const scorePercentage = (correctAnswers / totalQuestions) * 100;
@@ -785,7 +801,108 @@ export class VocabTrainerService {
         }
     }
 
-    /** The trainer and its cards are created together, so an FSRS trainer never exists without the cards of its words. */
+    /**
+     * A pick over the word limit becomes several trainers: "(1/3)", "(2/3)"... All are written in one transaction, and
+     * each FSRS trainer gets its own reminder sync after it. The response is the first trainer, with `splitTrainerIds`
+     * listing every one of them.
+     */
+    /**
+     * Word-list rules of an existing test. A Classic test that was already submitted is locked. An AI job of the test
+     * that is still running blocks the change, because its questions would use the old words. A test holds at most
+     * 30 words; a test that already has more may keep its size but not grow.
+     */
+    /** Rejects the change while an AI job of this trainer runs: the job would write questions for the old setup. */
+    private async assertNoActiveAiJob(existing: VocabTrainer): Promise<void> {
+        const activeAiJob = await this.aiService.getActiveJobForTrainer(existing.userId, existing.id);
+        if (activeAiJob) {
+            throw new AiConflictException('An AI job for this trainer is still running. Please wait for it to finish and try again.');
+        }
+    }
+
+    private async assertWordsEditable(existing: VocabTrainer, nextCount: number): Promise<void> {
+        if (isWordsLocked(existing)) {
+            throw new VocabTrainerConflictException('This test was already submitted. Its words cannot change.');
+        }
+
+        await this.assertNoActiveAiJob(existing);
+
+        const max = maxVocabsPerTrainer(existing.mode);
+        if (nextCount > Math.max(max, assignedVocabIds(existing).length)) {
+            throw new VocabTrainerBadRequestException(`A test can hold at most ${max} words.`);
+        }
+    }
+
+    /**
+     * Writes the word list of a trainer. When the words change, the saved questions are cleared: they were made for the
+     * old words. FSRS words without a translation are returned, as before.
+     */
+    private async replaceVocabWords(
+        id: string,
+        existing: VocabTrainer,
+        trainerData: Omit<UpdateVocabTrainerInput, 'vocabAssignmentIds'>,
+        uniqueVocabIds: string[],
+        wordsChanged: boolean,
+    ): Promise<string[] | undefined> {
+        let skippedVocabIds: string[] | undefined;
+        await this.vocabTrainerRepository.inTransaction(async (tx) => {
+            const trainerWithAssignments = await this.vocabTrainerRepository.replaceVocabTrainerWordAssignments(
+                tx,
+                id,
+                this.vocabTrainerMapper.toScalarPatch(trainerData, existing),
+                existing,
+                uniqueVocabIds,
+            );
+            if (!trainerWithAssignments) {
+                throw new VocabTrainerNotFoundException(id);
+            }
+            if (existing.mode === TrainerMode.FSRS) {
+                skippedVocabIds = await this.enrollFsrsCards(tx, trainerWithAssignments, uniqueVocabIds);
+            }
+            if (wordsChanged) {
+                await this.vocabTrainerRepository.updateVocabTrainerFields(id, { questionAnswers: [] }, tx);
+            }
+        });
+
+        return skippedVocabIds;
+    }
+
+    private async createSplitTrainers(input: VocabTrainerInput, userId: string, groups: string[][]): Promise<VocabTrainerDto> {
+        const isFsrs = input.mode === TrainerMode.FSRS;
+        // Each FSRS trainer keeps its own copy of the user's defaults, as a single FSRS trainer does.
+        const base: VocabTrainerInput = isFsrs ? { ...input, ...(await this.fsrsDefaultsService.resolveForCreate(userId, input)) } : input;
+
+        const created = await this.vocabTrainerRepository.inTransaction(async (tx) => {
+            const dtos: VocabTrainerDto[] = [];
+            for (const [index, vocabIds] of groups.entries()) {
+                const part: VocabTrainerInput = { ...base, name: `${input.name} (${index + 1}/${groups.length})`, vocabAssignmentIds: vocabIds };
+                dtos.push(isFsrs ? await this.writeFsrsTrainer(tx, part, userId) : await this.writeClassicTrainer(tx, part, userId));
+            }
+
+            return dtos;
+        });
+
+        if (isFsrs) {
+            for (const dto of created) {
+                await this.fsrsReminderService.sync(userId, dto.id);
+            }
+        }
+
+        const first = created[0];
+        first.splitTrainerIds = created.map((dto) => dto.id);
+        if (isFsrs) {
+            // A word without a translation is skipped in whichever trainer it landed in. Report all of them, not only the first trainer's.
+            first.fsrsSkippedVocabIds = created.flatMap((dto) => dto.fsrsSkippedVocabIds ?? []);
+        }
+
+        return first;
+    }
+
+    private async writeClassicTrainer(tx: Prisma.TransactionClient, input: VocabTrainerInput, userId: string): Promise<VocabTrainerDto> {
+        const trainer = await this.vocabTrainerRepository.create(this.vocabTrainerMapper.toCreateInput(input, userId), tx);
+
+        return this.vocabTrainerMapper.toResponse(trainer);
+    }
+
     private async createFsrsTrainer(input: VocabTrainerInput, userId: string): Promise<VocabTrainerDto> {
         // The trainer keeps its own copy of the defaults of the user, so changing them later does not touch it.
         const inputWithDefaults = { ...input, ...(await this.fsrsDefaultsService.resolveForCreate(userId, input)) };
@@ -793,18 +910,23 @@ export class VocabTrainerService {
         return this.persistFsrsTrainer(inputWithDefaults, userId);
     }
 
-    /** Writes a trainer whose settings are complete, with the cards of its words, in one transaction. */
+    /**
+     * Writes a trainer whose settings are complete, with the cards of its words, in one transaction. The trainer and
+     * its cards are created together, so an FSRS trainer never exists without the cards of its words.
+     */
     private async persistFsrsTrainer(input: VocabTrainerInput, userId: string): Promise<VocabTrainerDto> {
-        const created = await this.vocabTrainerRepository.inTransaction(async (tx) => {
-            const trainer = await this.vocabTrainerRepository.create(this.vocabTrainerMapper.toCreateInput(input, userId), tx);
-            const trainerDto = this.vocabTrainerMapper.toResponse(trainer);
-            trainerDto.fsrsSkippedVocabIds = await this.enrollFsrsCards(tx, trainer, input.vocabAssignmentIds ?? []);
-
-            return trainerDto;
-        });
+        const created = await this.vocabTrainerRepository.inTransaction(async (tx) => this.writeFsrsTrainer(tx, input, userId));
         await this.fsrsReminderService.sync(userId, created.id);
 
         return created;
+    }
+
+    private async writeFsrsTrainer(tx: Prisma.TransactionClient, input: VocabTrainerInput, userId: string): Promise<VocabTrainerDto> {
+        const trainer = await this.vocabTrainerRepository.create(this.vocabTrainerMapper.toCreateInput(input, userId), tx);
+        const trainerDto = this.vocabTrainerMapper.toResponse(trainer);
+        trainerDto.fsrsSkippedVocabIds = await this.enrollFsrsCards(tx, trainer, input.vocabAssignmentIds ?? []);
+
+        return trainerDto;
     }
 
     /** The reminder of an FSRS trainer follows its cards and settings; Classic reminders are planned after an exam instead. */

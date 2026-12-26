@@ -10,6 +10,7 @@ import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
 import { VocabTrainerAttemptService } from '../../vocab-trainer/services/vocab-trainer-attempt.service';
 import { AiQueueService } from '../services/ai-queue.service';
 import { VocabTrainerJobLockService } from '../services/vocab-trainer-job-lock.service';
+import { forwardingDispatcher, lockReleasingDispatcher } from '../testing/ai-dispatcher-test-kit';
 import { FillInBlankEvaluationProcessor } from './fill-in-blank-evaluation.processor';
 
 // Runs against a real Postgres and a real Redis (the per-user AI job lock):
@@ -95,6 +96,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
             { updateMastery: jest.fn().mockResolvedValue(undefined) } as never,
             attempt,
             { notifyGraded: jest.fn(), notifyFailed: jest.fn() } as never,
+            lockReleasingDispatcher(lock),
         );
     });
 
@@ -179,7 +181,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
         expect(result).toEqual(expect.objectContaining({ trainerDeleted: true }));
         expect(await prisma.vocabTrainerResult.count({ where: { vocabTrainerId: trainerId } })).toBe(0);
         expect(await prisma.reminderSchedule.count({ where: { entityId: trainerId } })).toBe(0);
-        expect(await lock.getActiveJob(user.id)).toBeNull();
+        expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
     });
 
     test('a trainer deleted before the job runs: no AI call and no error', async () => {
@@ -192,7 +194,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
         // Assert
         expect(result).toEqual({ results: [], trainerDeleted: true });
         expect(aiService.evaluateAllFillInBlankAnswers).not.toHaveBeenCalled();
-        expect(await lock.getActiveJob(user.id)).toBeNull();
+        expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
     });
 
     test('a write conflict thrown after the attempt is written rolls it back, and the retry applies it once', async () => {
@@ -262,7 +264,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
         // Assert
         expect((await attemptRow()).gradingStatus).toBe('grading_failed');
         expect((await trainerRow()).reminderRepeat).toBe(0);
-        expect(await lock.getActiveJob(user.id)).toBeNull();
+        expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
     });
 
     test('a job for a submit that a newer submit replaced is skipped: no AI call, no result, no Pass (BE-6)', async () => {
@@ -277,7 +279,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
         expect(aiService.evaluateAllFillInBlankAnswers).not.toHaveBeenCalled();
         expect(await prisma.vocabTrainerResult.count({ where: { vocabTrainerId: trainerId } })).toBe(0);
         expect((await trainerRow()).reminderRepeat).toBe(0);
-        expect(await lock.getActiveJob(user.id)).toBeNull();
+        expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
     });
 
     test('a newer submit that lands while the AI runs stops the older job before it writes (BE-6)', async () => {
@@ -312,11 +314,21 @@ describeWithDb('AI queue joins a running evaluation (real Redis)', () => {
         redis = new Redis(redisUrl);
         lock = new VocabTrainerJobLockService({ client: redis } as never, logger as never);
         producer = { evaluateAnswers: jest.fn().mockResolvedValue({ jobId: 'first-job' }) };
-        queue = new AiQueueService(unused, unused, unused, producer as never, lock, unused);
+        queue = new AiQueueService(
+            unused,
+            unused,
+            unused,
+            producer as never,
+            lock,
+            unused,
+            forwardingDispatcher(async (job) => {
+                await producer.evaluateAnswers(job.data as never, { jobId: job.jobId });
+            }),
+        );
     });
 
     afterAll(async () => {
-        await redis.del(RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'user', userId));
+        await redis.del(RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'trainer', 'trainer-join', 'fill-in-blank'));
         redis.disconnect();
     });
 
@@ -350,6 +362,7 @@ describeWithDb('AI queue joins a running evaluation (real Redis)', () => {
         expect(recordAttempt).toHaveBeenCalledTimes(1);
         expect(producer.evaluateAnswers).toHaveBeenCalledTimes(1);
         expect(await queue.getActiveJobForTrainer(userId, 'trainer-join')).not.toBeNull();
-        await lock.releaseIfOwned(userId, (await lock.getActiveJob(userId))?.lockToken ?? '');
+        const scope = { trainerId: 'trainer-join', jobType: 'fill-in-blank' as const };
+        await lock.releaseIfOwned(scope, (await lock.getActiveJob(scope))?.lockToken ?? '');
     });
 });

@@ -29,6 +29,43 @@ export function toAnswerSubmissions(answers: FillInBlankAnswer[]): Array<{ userA
     }));
 }
 
+/** A typed fill-in-blank question as the server stored it at generation. Its `correctAnswer` is the answer key. */
+export interface StoredFillInBlankQuestion {
+    correctAnswer: string;
+    type: 'textSource' | 'textTarget';
+    content?: string;
+    vocabId: string;
+}
+
+/**
+ * Pairs each submitted answer with the stored question at the same position (#17). The stored question gives the answer key,
+ * the answer type and the vocab. The client's systemAnswer is never read. `unmatched` counts questions whose vocab is no longer assigned.
+ */
+export function pairFillInBlankAnswers(
+    storedQuestions: StoredFillInBlankQuestion[],
+    wordTestInputs: Array<{ userAnswer: string; content?: string | null }>,
+    vocabs: VocabWithTextTargets[],
+): { answerSubmissions: ReturnType<typeof toAnswerSubmissions>; items: FillInBlankEvaluationItem[]; unmatched: number } {
+    const answers: FillInBlankAnswer[] = storedQuestions.map((question, index) => ({
+        userAnswer: wordTestInputs[index].userAnswer,
+        systemAnswer: question.correctAnswer,
+        content: wordTestInputs[index].content,
+    }));
+
+    const items: FillInBlankEvaluationItem[] = [];
+    let unmatched = 0;
+    storedQuestions.forEach((question, index) => {
+        const vocab = vocabs.find((candidate) => candidate.id === question.vocabId);
+        if (!vocab) {
+            unmatched += 1;
+            return;
+        }
+        items.push({ answerSubmission: answers[index], vocab, answerType: question.type });
+    });
+
+    return { answerSubmissions: toAnswerSubmissions(answers), items, unmatched };
+}
+
 /** The evaluations of a fill-in-blank job, one per answer that matched a question. `content` only reaches the stored result. */
 export function toFillInBlankEvaluations(items: FillInBlankEvaluationItem[]) {
     return items.map((item) => ({

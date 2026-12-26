@@ -1,5 +1,7 @@
-import type { ActiveVocabTrainerJob } from '../dto/active-vocab-trainer-job.dto';
+import type { CancelResult } from './ai-job-dispatcher.service';
+import type { ActiveVocabTrainerJob, TrainerQueueState } from '../dto/active-vocab-trainer-job.dto';
 import type { AiCallOptions } from '../providers/ai-provider.interface';
+import type { AiBatchRunOptions } from '../utils/ai-batch.util';
 import type { AiCallTrace } from '@/domains/ai/utils/ai-job.util';
 import { LoggerService } from '@/shared/services/logger.service';
 import { describeError } from '@/shared/utils/error-description.util';
@@ -57,15 +59,15 @@ export class AiService {
     /**
      * Generate multiple choice questions for vocabulary training
      */
-    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, call: AiCallOptions = {}): Promise<MultipleChoiceQuestion[]> {
-        return this.multipleChoiceService.generateMultipleChoiceQuestions(vocabList, userId, call);
+    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, runOptions: AiBatchRunOptions = {}): Promise<MultipleChoiceQuestion[]> {
+        return this.multipleChoiceService.generateMultipleChoiceQuestions(vocabList, userId, runOptions);
     }
 
     /**
      * Generate fill-in-the-blank (cloze) multiple choice questions for vocabulary training
      */
-    public async generateFillInBlankChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, call: AiCallOptions = {}): Promise<MultipleChoiceQuestion[]> {
-        return this.fillInBlankChoiceService.generateFillInBlankChoiceQuestions(vocabList, userId, call);
+    public async generateFillInBlankChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, runOptions: AiBatchRunOptions = {}): Promise<MultipleChoiceQuestion[]> {
+        return this.fillInBlankChoiceService.generateFillInBlankChoiceQuestions(vocabList, userId, runOptions);
     }
 
     /**
@@ -81,9 +83,9 @@ export class AiService {
         userId?: string,
         locale?: AppLocale,
         trace?: AiCallTrace,
-        call: AiCallOptions = {},
+        batchOptions: AiBatchRunOptions = {},
     ): Promise<Array<{ isCorrect: boolean; explanation?: string }>> {
-        return this.fillInBlankGradingService.evaluateAllFillInBlankAnswers(evaluations, userId, locale, trace, call);
+        return this.fillInBlankGradingService.evaluateAllFillInBlankAnswers(evaluations, userId, locale, trace, batchOptions);
     }
 
     public async getExamJobStatus(userId: string, vocabTrainerId: string, jobId: string): Promise<ExamJobStatusDto> {
@@ -116,6 +118,14 @@ export class AiService {
 
     public async getActiveJobForTrainer(userId: string, vocabTrainerId: string): Promise<ActiveVocabTrainerJob | null> {
         return this.queueService.getActiveJobForTrainer(userId, vocabTrainerId);
+    }
+
+    public async cancelJob(userId: string, vocabTrainerId: string, jobId: string): Promise<CancelResult> {
+        return this.queueService.cancelJob(userId, vocabTrainerId, jobId);
+    }
+
+    public async getQueueStatesForTrainers(userId: string, trainerIds: string[]): Promise<Map<string, TrainerQueueState>> {
+        return this.queueService.getQueueStatesForTrainers(userId, trainerIds);
     }
 
     public async downloadAudioFromCloudinary(fileId: string, call: AiCallOptions = {}): Promise<Buffer> {

@@ -4,10 +4,11 @@ import { Transform, Type } from 'class-transformer';
 import { ArrayNotEmpty, IsArray, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Min, MaxLength, ValidateIf, ValidateNested } from 'class-validator';
 
 export class WordTestSelectItem {
-    @ApiProperty()
+    /** Ignored for scoring: the server grades against its stored answer key. Optional so clients may omit it. */
+    @ApiPropertyOptional({ description: 'Ignored. The server grades against its stored answer key.' })
+    @IsOptional()
     @IsString()
-    @IsNotEmpty()
-    public systemSelected: string;
+    public systemSelected?: string;
 
     @ApiProperty()
     @IsString()
@@ -21,10 +22,11 @@ export class WordTestBlankItem {
     @IsNotEmpty()
     public userAnswer: string;
 
-    @ApiProperty()
+    /** Ignored for grading: the server grades against its stored correct answer. Optional so clients may omit it. */
+    @ApiPropertyOptional({ description: 'Ignored. The server grades against its stored correct answer.' })
+    @IsOptional()
     @IsString()
-    @IsNotEmpty()
-    public systemAnswer: string;
+    public systemAnswer?: string;
 
     @ApiPropertyOptional({
         description: 'Question text, for display on the result page only. Never graded. Trimmed, max 500 characters.',

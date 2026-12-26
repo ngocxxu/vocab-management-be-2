@@ -1,11 +1,12 @@
 import { AI_TASK } from '@/domains/ai/constants/ai-task.constant';
 import type { AiCallOptions } from '@/domains/ai/providers/ai-provider.interface';
 import { AiCallTrace, requireAllGraded } from '@/domains/ai/utils/ai-job.util';
-import { LoggerService } from '@/shared';
+import { LoggerService, RedisService } from '@/shared';
 import { appMessage } from '@/shared/utils/app-messages.util';
 import { AppLocale, DEFAULT_APP_LOCALE, LOCALE_LANGUAGE_NAMES } from '@/shared/utils/locale.util';
 import { Injectable } from '@nestjs/common';
 import { VocabWithTextTargets } from '../../vocab-trainer/utils';
+import { AiBatchRunOptions, runAiBatches } from '../utils/ai-batch.util';
 import { unwrapItems } from '../utils/ai-items.util';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
 import { TextTargetRecord, VocabForTextTargets } from '../utils/ai-text-types.util';
@@ -52,14 +53,25 @@ export function resolveIsCorrect(item: GradingItem, isLatinScript: boolean): boo
     return true;
 }
 
+type GradeResult = { isCorrect: boolean; explanation?: string };
+
+type GradingEvaluation = {
+    vocab: VocabWithTextTargets;
+    userAnswer: string;
+    systemAnswer: string;
+    questionType: 'textSource' | 'textTarget';
+};
+
 @Injectable()
 export class AiFillInBlankGradingService {
+    private static readonly GRADING_BATCH_SIZE = 10;
     private readonly latinScriptLanguageCodes = new Set(['en', 'es', 'fr', 'de', 'it', 'pt', 'vi']);
 
     public constructor(
         private readonly logger: LoggerService,
         private readonly aiTaskRunner: AiTaskRunner,
         private readonly languageNameService: AiLanguageNameService,
+        private readonly redis: RedisService,
     ) {}
 
     public async evaluateAllFillInBlankAnswers(
@@ -72,7 +84,7 @@ export class AiFillInBlankGradingService {
         userId?: string,
         locale: AppLocale = DEFAULT_APP_LOCALE,
         trace?: AiCallTrace,
-        call: AiCallOptions = {},
+        batchOptions: AiBatchRunOptions = {},
     ): Promise<Array<{ isCorrect: boolean; explanation?: string }>> {
         if (evaluations.length === 0) return [];
 
@@ -130,7 +142,43 @@ export class AiFillInBlankGradingService {
 
         if (llmEvaluations.length === 0) return requireAllGraded(results, evaluations.length);
 
-        const evaluationDetailsPromises = llmEvaluations.map(async (evaluationItem, idx) => {
+        // Each batch is one AI call with its own timeout. Batches run in parallel; results keep their order.
+        const batchCount = Math.ceil(llmEvaluations.length / AiFillInBlankGradingService.GRADING_BATCH_SIZE);
+        const batchGrades = await runAiBatches<Array<GradeResult | null>>({
+            scope: 'fill-in-blank-grading',
+            batchCount,
+            options: batchOptions,
+            logger: this.logger,
+            redis: this.redis,
+            invoke: async (batchNumber, call) => {
+                const start = batchNumber * AiFillInBlankGradingService.GRADING_BATCH_SIZE;
+                const end = start + AiFillInBlankGradingService.GRADING_BATCH_SIZE;
+                return this.gradeBatch(llmEvaluations.slice(start, end), llmIsLatinScript.slice(start, end), userId, locale, trace, call);
+            },
+        });
+
+        batchGrades.forEach((grades, batchNumber) => {
+            grades.forEach((grade, offset) => {
+                // A missing grade is left empty here, and requireAllGraded below fails on it. It is never filled in.
+                if (!grade) return;
+                const llmIdx = batchNumber * AiFillInBlankGradingService.GRADING_BATCH_SIZE + offset;
+                results[llmIndexMap[llmIdx]] = grade;
+            });
+        });
+
+        return requireAllGraded(results, evaluations.length);
+    }
+
+    /** Grades one batch in one AI call. Item numbers restart at 0 in each batch. A missing item comes back as null. */
+    private async gradeBatch(
+        items: GradingEvaluation[],
+        isLatinScript: boolean[],
+        userId: string | undefined,
+        locale: AppLocale,
+        trace: AiCallTrace | undefined,
+        call: AiCallOptions,
+    ): Promise<Array<GradeResult | null>> {
+        const evaluationDetailsPromises = items.map(async (evaluationItem, idx) => {
             const vocab = evaluationItem.vocab as unknown as VocabForTextTargets;
             const textTargets = vocab.textTargets ?? [];
             const targetTexts = textTargets.map((tt: TextTargetRecord) => tt.textTarget).join(', ');
@@ -223,22 +271,19 @@ Explanation must be in ${explanationLanguage}, short and encouraging. When the a
         }));
         const elapsedMs = Date.now() - startedAt;
         const batchResponse = unwrapItems(parseJsonOrThrow<unknown>(text), isGradingItem);
-
-        llmEvaluations.forEach((_, llmIdx) => {
-            const originalIdx = llmIndexMap[llmIdx];
-            // The first item with this answerIndex wins. A missing item is caught by requireAllGraded below and is never filled in.
-            const responseItem = batchResponse.find((item) => item.answerIndex === llmIdx);
-            if (responseItem) {
-                results[originalIdx] = { isCorrect: resolveIsCorrect(responseItem, llmIsLatinScript[llmIdx]), explanation: responseItem.explanation ?? undefined };
-            }
+        // The first item with this answerIndex wins. A missing item stays null, so the reply is not logged as a success.
+        const grades = items.map((_, localIdx): GradeResult | null => {
+            const responseItem = batchResponse.find((item) => item.answerIndex === localIdx);
+            if (!responseItem) return null;
+            return { isCorrect: resolveIsCorrect(responseItem, isLatinScript[localIdx]), explanation: responseItem.explanation ?? undefined };
         });
 
-        const graded = requireAllGraded(results, evaluations.length);
-        this.logger.info(
-            `Fill-in-blank AI call ok: jobId=${trace?.jobId ?? 'n/a'} attempt=${trace?.attempt ?? 'n/a'} provider=${providerName} ` +
-                `model=${model} blanks=${llmEvaluations.length} promptChars=${prompt.length} elapsedMs=${elapsedMs}`,
-        );
-
-        return graded;
+        if (grades.every((grade) => grade !== null)) {
+            this.logger.info(
+                `Fill-in-blank AI call ok: jobId=${trace?.jobId ?? 'n/a'} attempt=${trace?.attempt ?? 'n/a'} provider=${providerName} ` +
+                    `model=${model} blanks=${items.length} promptChars=${prompt.length} elapsedMs=${elapsedMs}`,
+            );
+        }
+        return grades;
     }
 }
