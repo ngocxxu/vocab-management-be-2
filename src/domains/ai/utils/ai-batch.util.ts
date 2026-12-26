@@ -1,5 +1,6 @@
 import type { AiCallOptions } from '../providers/ai-provider.interface';
 import { LoggerService, RedisKeyManager, RedisPrefix, RedisService } from '@/shared';
+import { createHash } from 'crypto';
 import { AiJobCancelledError, withAiCallTimeout } from './ai-job.util';
 import { isAiRateLimitError } from './ai-rate-limit.util';
 
@@ -101,6 +102,22 @@ export async function runAiBatches<T>(params: RunAiBatchesParams<T>): Promise<T[
         throw firstError;
     }
     return results;
+}
+
+/**
+ * A short fingerprint of the words a generation runs on. Generation puts it in the batch cache key, so a run after a word
+ * change never reuses batches made from the old words. The order of the words does not change it.
+ */
+export function wordSetFingerprint(vocabList: Array<{ id: string; textSource: string; textTargets?: Array<{ textTarget: string }> }>): string {
+    const words = vocabList
+        .map((vocab) => ({
+            id: vocab.id,
+            textSource: vocab.textSource,
+            textTargets: (vocab.textTargets ?? []).map((target) => target.textTarget).sort(),
+        }))
+        .sort((left, right) => left.id.localeCompare(right.id));
+
+    return createHash('sha256').update(JSON.stringify(words)).digest('hex').slice(0, 16);
 }
 
 /**

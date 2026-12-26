@@ -8,6 +8,8 @@ import { AcquireResult, ActiveJobResponse, ActiveVocabTrainerJob, VocabTrainerJo
 export interface TrainerJobScope {
     trainerId: string;
     jobType: VocabTrainerJobType;
+    /** The job's user. Only the ownership check uses it, to honour a lock queued before the trainer-keyed lock existed. */
+    userId?: string;
 }
 
 /** The job types that exist, one per AI queue. Used to find every lock of a trainer. */
@@ -100,7 +102,10 @@ return 1
 
     public async isOwner(scope: TrainerJobScope, jobId: string, lockToken: string): Promise<boolean> {
         const current = await this.getActiveJob(scope);
-        return current?.jobId === jobId && current.lockToken === lockToken;
+        if (current) {
+            return current.jobId === jobId && current.lockToken === lockToken;
+        }
+        return this.isLegacyOwner(scope, jobId, lockToken);
     }
 
     /** Renews the lock and records the attempt and, for generation, the batch progress. */
@@ -143,6 +148,27 @@ return 1
 
     private getLockKey({ trainerId, jobType }: TrainerJobScope): string {
         return RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'trainer', trainerId, jobType);
+    }
+
+    /** The key used before the lock moved to trainer + type. Read only, by isLegacyOwner. */
+    private getLegacyLockKey(userId: string): string {
+        return RedisKeyManager.generateKey(RedisPrefix.LOCK, 'vocab-trainer', 'user', userId);
+    }
+
+    /**
+     * A job queued before the lock moved from user to trainer + type still holds the user's lock. Its ownership check
+     * honours that lock, so it is not discarded as stale during a deploy. Remove once the old queue has drained.
+     */
+    private async isLegacyOwner(scope: TrainerJobScope, jobId: string, lockToken: string): Promise<boolean> {
+        if (!scope.userId) {
+            return false;
+        }
+        const raw = await this.redisService.client.get(this.getLegacyLockKey(scope.userId));
+        if (!raw) {
+            return false;
+        }
+        const legacy = this.parseJob(raw);
+        return legacy.jobId === jobId && legacy.lockToken === lockToken && legacy.trainerId === scope.trainerId && legacy.jobType === scope.jobType;
     }
 
     private parseJob(raw: unknown): ActiveVocabTrainerJob {

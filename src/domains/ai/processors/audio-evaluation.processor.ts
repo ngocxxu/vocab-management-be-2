@@ -61,7 +61,7 @@ export class AudioEvaluationProcessor {
         const { fileId, targetDialogue, sourceLanguageCode, targetLanguageCode, sourceWords, targetStyle, targetAudience, userId, vocabTrainerId, lockToken } = job.data;
 
         const jobId = String(job.id ?? '');
-        const scope = { trainerId: vocabTrainerId, jobType: 'audio' as const };
+        const scope = { trainerId: vocabTrainerId, jobType: 'audio' as const, userId };
         const ref: JobRef = { ...scope, userId, jobId, lockToken };
         // The submit time says which submit this job may write for. Jobs queued before #17 have none: the job time.
         const submittedAt = new Date(job.data.submittedAt ?? job.timestamp);

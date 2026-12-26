@@ -58,7 +58,7 @@ export class FillInBlankEvaluationProcessor {
     public async processFillInBlankEvaluation(job: Job<FillInBlankEvaluationJobData>): Promise<object> {
         const { vocabTrainerId, evaluations, answerSubmissions, userId, lockToken } = job.data;
         const jobId = String(job.id ?? '');
-        const scope = { trainerId: vocabTrainerId, jobType: 'fill-in-blank' as const };
+        const scope = { trainerId: vocabTrainerId, jobType: 'fill-in-blank' as const, userId };
         const ref: JobRef = { ...scope, userId, jobId, lockToken };
         // Bull counts the failed attempts so far, so this run is the next one.
         const attemptNumber = job.attemptsMade + 1;

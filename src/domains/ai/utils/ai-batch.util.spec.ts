@@ -1,5 +1,30 @@
-import { runAiBatches } from './ai-batch.util';
+import { runAiBatches, wordSetFingerprint } from './ai-batch.util';
 import { AiJobCancelledError } from './ai-job.util';
+
+describe('wordSetFingerprint', () => {
+    const vocab = (id: string, textSource: string, targets: string[]) => ({ id, textSource, textTargets: targets.map((textTarget) => ({ textTarget })) });
+
+    test('is the same for the same words in another order', () => {
+        // Arrange
+        const first = [vocab('v1', 'hello', ['xin chào']), vocab('v2', 'cat', ['mèo'])];
+        const second = [vocab('v2', 'cat', ['mèo']), vocab('v1', 'hello', ['xin chào'])];
+
+        // Act + Assert
+        expect(wordSetFingerprint(first)).toBe(wordSetFingerprint(second));
+    });
+
+    test.each([
+        ['a word is changed', [vocab('v1', 'hi', ['xin chào']), vocab('v2', 'cat', ['mèo'])]],
+        ['a translation is changed', [vocab('v1', 'hello', ['chào']), vocab('v2', 'cat', ['mèo'])]],
+        ['a word is removed', [vocab('v1', 'hello', ['xin chào'])]],
+    ])('changes when %s', (_label, changed) => {
+        // Arrange
+        const original = [vocab('v1', 'hello', ['xin chào']), vocab('v2', 'cat', ['mèo'])];
+
+        // Act + Assert
+        expect(wordSetFingerprint(changed)).not.toBe(wordSetFingerprint(original));
+    });
+});
 
 /** Fake Redis: `get` returns a stored batch (or null), `set` stores it, `client` is only used by deleteBatchCache. */
 function fakeRedis(cached: Record<string, string> = {}) {

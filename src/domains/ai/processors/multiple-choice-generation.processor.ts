@@ -10,6 +10,7 @@ import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
 import { AiJobDispatcherService, type JobRef } from '../services/ai-job-dispatcher.service';
 import { AiService } from '../services/ai.service';
 import { VocabTrainerJobLockService } from '../services/vocab-trainer-job-lock.service';
+import { wordSetFingerprint } from '../utils/ai-batch.util';
 import { AiJobCancelledError, classifyAiJobFailure, StaleAiJobError } from '../utils/ai-job.util';
 
 @Injectable()
@@ -31,7 +32,7 @@ export class MultipleChoiceGenerationProcessor {
     public async processMultipleChoiceGeneration(job: Job<MultipleChoiceGenerationJobData>): Promise<object> {
         const { vocabTrainerId, vocabList, userId, lockToken } = job.data;
         const jobId = String(job.id ?? '');
-        const scope = { trainerId: vocabTrainerId, jobType: 'multiple-choice' as const };
+        const scope = { trainerId: vocabTrainerId, jobType: 'multiple-choice' as const, userId };
         const ref: JobRef = { ...scope, userId, jobId, lockToken };
         const signal = this.dispatcher.beginRun(jobId);
 
@@ -50,8 +51,8 @@ export class MultipleChoiceGenerationProcessor {
 
             // No job-wide timeout: each batch has its own timeout inside the service. Each finished batch renews the lock and stores progress.
             const questions = await this.aiService.generateMultipleChoiceQuestions(vocabList, userId, {
-                // Keyed by trainer, not job: a run after a failure reuses the batches that already finished.
-                jobKey: vocabTrainerId,
+                // Keyed by trainer and word set: a run after a failure reuses the finished batches, but not after a word change.
+                jobKey: `${vocabTrainerId}:${wordSetFingerprint(vocabList)}`,
                 signal,
                 isCancelled: async () => this.dispatcher.isCancelled(jobId),
                 onBatchDone: async (progress) => {
