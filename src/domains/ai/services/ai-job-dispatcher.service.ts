@@ -285,7 +285,7 @@ export class AiJobDispatcherService {
 
         for (const userId of await this.usersWithJobs()) {
             for (const job of await this.readPending(userId)) {
-                await this.lockService.renewIfOwned({ trainerId: job.trainerId, jobType: job.jobType }, job.jobId);
+                await this.lockService.renewIfOwned({ trainerId: job.trainerId, jobType: job.jobType, userId }, job.jobId);
             }
         }
 
