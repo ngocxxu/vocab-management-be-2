@@ -70,6 +70,14 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
         this.logger.info(`Sent notification to user ${userId}`);
     }
 
+    /**
+     * Tells the user's open trainer list that one of its AI jobs was queued, started or ended. The list reloads the whole page on
+     * this event, so the payload is only a hint. Same namespace and room as the other user events.
+     */
+    public emitTrainerJobChanged(userId: string, payload: { trainerId: string; jobType: string; state: 'queued' | 'running' | 'stopping' | 'ended' }): void {
+        this.server.to(`user-${userId}`).emit('vocab-trainer:job-changed', payload);
+    }
+
     public joinUserRoom(userId: string, client: Socket): void {
         void client.join(`user-${userId}`);
         this.logger.info(`User ${userId} joined notification room`);
@@ -109,7 +117,7 @@ export class NotificationGateway implements OnGatewayInit, OnGatewayConnection, 
         userId: string,
         jobId: string,
         status: 'generating' | 'completed' | 'failed',
-        data?: { dialogue?: Array<{ speaker: string; text: string }>; error?: string },
+        data?: { questions?: Array<{ speaker: string; text: string }>; error?: string },
     ): void {
         this.server.to(`user-${userId}`).emit('dialogue-generation-progress', {
             jobId,

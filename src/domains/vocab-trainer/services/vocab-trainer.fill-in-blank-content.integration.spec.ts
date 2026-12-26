@@ -7,6 +7,7 @@ import Redis from 'ioredis';
 import { FillInBlankEvaluationProcessor } from '../../ai/processors/fill-in-blank-evaluation.processor';
 import { AiQueueService } from '../../ai/services/ai-queue.service';
 import { VocabTrainerJobLockService } from '../../ai/services/vocab-trainer-job-lock.service';
+import { forwardingDispatcher, lockReleasingDispatcher } from '../../ai/testing/ai-dispatcher-test-kit';
 import { ReminderScheduleRepository } from '../../reminder/repositories/reminder-schedule.repository';
 import { VocabTrainerReminderAfterExamService } from '../../reminder/services/vocab-trainer-reminder-after-exam.service';
 import { FsrsRepository } from '../../vocab/repositories/fsrs.repository';
@@ -62,7 +63,17 @@ describeWithDb('Fill-in-blank question text is stored for display only (#17, rea
 
         const lock = new VocabTrainerJobLockService({ client: redis } as never, logger as never);
         producer = { evaluateAnswers: jest.fn() };
-        const aiQueue = new AiQueueService(unused, unused, unused, producer as never, lock, unused);
+        const aiQueue = new AiQueueService(
+            unused,
+            unused,
+            unused,
+            producer as never,
+            lock,
+            unused,
+            forwardingDispatcher(async (job) => {
+                await producer.evaluateAnswers(job.data as never, { jobId: job.jobId });
+            }),
+        );
         trainerRepository = new VocabTrainerRepository(prisma);
         const reminderSchedules = new ReminderScheduleRepository(prisma);
         const reminderAfterExam = new VocabTrainerReminderAfterExamService();
@@ -112,6 +123,7 @@ describeWithDb('Fill-in-blank question text is stored for display only (#17, rea
             mastery as never,
             attempt,
             { notifyGraded: jest.fn(), notifyFailed: jest.fn() } as never,
+            lockReleasingDispatcher(lock),
         );
     });
 

@@ -8,6 +8,7 @@ import { AiConflictException } from '../../ai/exceptions';
 import { AudioEvaluationProcessor } from '../../ai/processors/audio-evaluation.processor';
 import { AiQueueService } from '../../ai/services/ai-queue.service';
 import { VocabTrainerJobLockService } from '../../ai/services/vocab-trainer-job-lock.service';
+import { clearDispatcherState, createDispatcherForTest } from '../../ai/testing/ai-dispatcher-test-kit';
 import { ReminderScheduleRepository } from '../../reminder/repositories/reminder-schedule.repository';
 import { VocabTrainerReminderAfterExamService } from '../../reminder/services/vocab-trainer-reminder-after-exam.service';
 import { VocabTrainerBadRequestException, VocabTrainerConflictException, VocabTrainerNotFoundException } from '../exceptions';
@@ -48,6 +49,7 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
     let repository: VocabTrainerRepository;
     let attemptService: VocabTrainerAttemptService;
     let queue: AiQueueService;
+    let dispatcher: ReturnType<typeof createDispatcherForTest>;
     let regrade: VocabTrainerRegradeService;
     let fibProducer: { evaluateAnswers: jest.Mock };
     let audioProducer: { queueAudioEvaluation: jest.Mock };
@@ -119,7 +121,17 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
         };
     };
     const audioProcessor = () =>
-        new AudioEvaluationProcessor(logger as never, aiService as never, lock, gateway as never, repository, { notifyGraded: jest.fn(), notifyFailed: jest.fn() } as never);
+        new AudioEvaluationProcessor(
+            logger as never,
+            aiService as never,
+            lock,
+            gateway as never,
+            repository,
+            { findById: jest.fn().mockResolvedValue(owner) } as never,
+            attemptService,
+            { notifyGraded: jest.fn(), notifyFailed: jest.fn() } as never,
+            dispatcher,
+        );
 
     beforeAll(async () => {
         prisma = new PrismaService({ datasources: { db: { url: databaseUrl } } });
@@ -138,7 +150,19 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
         );
         fibProducer = { evaluateAnswers: jest.fn().mockResolvedValue({ jobId: 'bull-fib' }) };
         audioProducer = { queueAudioEvaluation: jest.fn().mockResolvedValue({ jobId: 'bull-audio' }) };
-        queue = new AiQueueService(audioProducer as never, unused, unused, fibProducer as never, lock, unused);
+        dispatcher = createDispatcherForTest({
+            redis,
+            lock,
+            logger: logger as never,
+            producers: {
+                audioEvaluationProducer: audioProducer,
+                multipleChoiceProducer: unused,
+                fillInBlankChoiceProducer: unused,
+                fillInBlankProducer: fibProducer,
+                dialogueProducer: unused,
+            },
+        });
+        queue = new AiQueueService(audioProducer as never, unused, unused, fibProducer as never, lock, unused, dispatcher);
         regrade = new VocabTrainerRegradeService(repository, {
             queueRegrade: async (params: Parameters<AiQueueService['queueRegrade']>[0]) => queue.queueRegrade(params),
         } as never);
@@ -158,6 +182,7 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
     });
 
     beforeEach(async () => {
+        await clearDispatcherState(redis);
         jest.clearAllMocks();
         await prisma.user.deleteMany({ where: { email: { startsWith: SPEC_EMAIL } } });
         owner = await seedUser('owner');
@@ -222,9 +247,9 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
             expect(fibProducer.evaluateAnswers).not.toHaveBeenCalled();
         });
 
-        test('a busy user lock refuses the regrade and the submit is untouched', async () => {
-            // Arrange: another job of the same user holds the lock
-            await lock.acquireOrGetActive(owner.id, 'other-trainer', 'audio-evaluation', 'audio', randomUUID());
+        test('a running job of this trainer refuses the regrade and the submit is untouched', async () => {
+            // Arrange: a running fill-in-blank job of the same trainer holds the lock (a job of another trainer or type does not block it)
+            await lock.acquireOrGetActive(owner.id, trainerId, 'fill-in-blank-evaluation', 'fill-in-blank', randomUUID());
 
             // Act & Assert
             await expect(regrade.regrade(trainerId, owner as never)).rejects.toBeInstanceOf(AiConflictException);
@@ -238,7 +263,7 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
             // Act & Assert
             await expect(regrade.regrade(trainerId, owner as never)).rejects.toThrow('queue down');
             expect(await attemptRow()).toEqual(expect.objectContaining({ gradingStatus: 'grading_failed', regradeCount: 0 }));
-            expect(await lock.getActiveJob(owner.id)).toBeNull();
+            expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
         });
 
         test('an audio submit is regraded from its stored recording and its counting is never re-decided', async () => {
@@ -252,7 +277,8 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
             expect(audioProducer.queueAudioEvaluation).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'file-1', vocabTrainerId: trainerId, submittedAt: SUBMITTED_AT }), {
                 jobId: dto.jobId,
             });
-            expect(audioProducer.queueAudioEvaluation.mock.calls[0][0]).not.toHaveProperty('countsAsAttempt');
+            // The count is the one the submit stored (false here), not a new decision.
+            expect(audioProducer.queueAudioEvaluation.mock.calls[0][0]).toHaveProperty('countsAsAttempt', false);
             expect(await attemptRow()).toEqual(expect.objectContaining({ gradingStatus: 'grading', regradeCount: 1 }));
         });
 
@@ -293,7 +319,7 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
             // Act & Assert
             await expect(submitFillInBlank()).rejects.toThrow('queue down');
             expect(await attemptRowOrNull()).toBeNull();
-            expect(await lock.getActiveJob(owner.id)).toBeNull();
+            expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
         });
 
         test('a queue failure on a resubmit puts the previous submit back as it was', async () => {
@@ -324,7 +350,7 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
             // The delete ran inside the same transaction as the failed create, so Prisma rolled it back.
             expect((await prisma.vocabTrainerResult.findMany({ where: { vocabTrainerId: trainerId } })).map((row) => row.userSelected)).toEqual(['old']);
             expect((await attemptRow()).gradingStatus).toBe('grading');
-            expect(await lock.getActiveJob(owner.id)).not.toBeNull();
+            expect(await lock.getActiveJob({ trainerId, jobType: 'audio' })).not.toBeNull();
         });
 
         test('a graded audio submit replaces the result and marks the attempt graded in one transaction', async () => {
@@ -340,7 +366,7 @@ describeWithDb('Regrade and grading state (real Postgres and Redis)', () => {
             expect(result).toEqual({ transcript: 'transcript', markdownReport: '# report' });
             expect((await prisma.vocabTrainerResult.findMany({ where: { vocabTrainerId: trainerId } })).map((row) => row.userSelected)).toEqual(['transcript']);
             expect((await attemptRow()).gradingStatus).toBe('graded');
-            expect(await lock.getActiveJob(owner.id)).toBeNull();
+            expect(await lock.getActiveJob({ trainerId, jobType: 'audio' })).toBeNull();
         });
 
         test('a superseded audio job writes nothing and does not call the AI', async () => {

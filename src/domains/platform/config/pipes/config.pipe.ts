@@ -1,3 +1,4 @@
+import { AI_DISPATCH_LIMIT_KEYS, AI_DISPATCH_LIMIT_RANGES } from '@/domains/ai/constants/ai-dispatch.constant';
 import { AI_PROVIDER_VALUES } from '@/domains/ai/constants/ai-provider.constant';
 import { AI_TASK_CONFIG_PREFIX, isAiTask } from '@/domains/ai/constants/ai-task.constant';
 import { JoiValidationPipe } from '@/shared';
@@ -46,6 +47,27 @@ const aiTaskValue = (task: string): Joi.Schema => {
             'any.required': `AI task ${task} must be an object with provider and model`,
         });
 };
+
+// One AI dispatcher limit (ai.jobs.maxRunning, ai.calls.maxConcurrent, ai.calls.maxPerMinute): a whole number in its range.
+const aiDispatchLimitValue = (label: string, range: { min: number; max: number }): Joi.NumberSchema =>
+    Joi.number()
+        .integer()
+        .min(range.min)
+        .max(range.max)
+        .required()
+        .messages({
+            'number.base': `${label} must be a whole number`,
+            'number.integer': `${label} must be a whole number`,
+            'number.min': `${label} must be between ${range.min} and ${range.max}`,
+            'number.max': `${label} must be between ${range.min} and ${range.max}`,
+            'any.required': `${label} is required`,
+        });
+
+const AI_DISPATCH_LIMIT_RULES = [
+    { key: AI_DISPATCH_LIMIT_KEYS.maxRunning, label: 'AI jobs max running', range: AI_DISPATCH_LIMIT_RANGES.maxRunning },
+    { key: AI_DISPATCH_LIMIT_KEYS.maxConcurrent, label: 'AI calls max concurrent', range: AI_DISPATCH_LIMIT_RANGES.maxConcurrent },
+    { key: AI_DISPATCH_LIMIT_KEYS.maxPerMinute, label: 'AI calls max per minute', range: AI_DISPATCH_LIMIT_RANGES.maxPerMinute },
+] as const;
 
 @Injectable()
 export class ConfigPipe extends JoiValidationPipe implements PipeTransform<unknown, ConfigInput> {
@@ -99,6 +121,11 @@ export class ConfigPipe extends JoiValidationPipe implements PipeTransform<unkno
                     'any.required': 'AI audio model is required',
                 }),
             });
+        }
+
+        const dispatchLimit = AI_DISPATCH_LIMIT_RULES.find((rule) => rule.key === key);
+        if (dispatchLimit) {
+            return baseSchema.keys({ value: aiDispatchLimitValue(dispatchLimit.label, dispatchLimit.range) });
         }
 
         if (key?.startsWith(AI_TASK_CONFIG_PREFIX)) {

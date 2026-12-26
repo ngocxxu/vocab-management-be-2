@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import Redis from 'ioredis';
 import { AiQueueService } from '../../ai/services/ai-queue.service';
 import { VocabTrainerJobLockService } from '../../ai/services/vocab-trainer-job-lock.service';
+import { forwardingDispatcher } from '../../ai/testing/ai-dispatcher-test-kit';
 import { ReminderScheduleRepository } from '../../reminder/repositories/reminder-schedule.repository';
 import { VocabTrainerReminderAfterExamService } from '../../reminder/services/vocab-trainer-reminder-after-exam.service';
 import { FsrsRepository } from '../../vocab/repositories/fsrs.repository';
@@ -122,7 +123,15 @@ describeWithDb('Pass counting (real Postgres and Redis)', () => {
         await prisma.$connect();
 
         lock = new VocabTrainerJobLockService({ client: redis } as never, logger as never);
-        aiQueue = new AiQueueService(unused, unused, unused, unused, lock, unused);
+        aiQueue = new AiQueueService(
+            unused,
+            unused,
+            unused,
+            unused,
+            lock,
+            unused,
+            forwardingDispatcher(async () => Promise.resolve()),
+        );
         const reminderSchedules = new ReminderScheduleRepository(prisma);
         const reminderAfterExam = new VocabTrainerReminderAfterExamService();
         const trainerRepository = new VocabTrainerRepository(prisma);

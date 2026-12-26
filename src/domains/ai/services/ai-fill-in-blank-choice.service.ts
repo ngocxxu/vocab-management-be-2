@@ -1,9 +1,10 @@
 import type { AiCallOptions } from '../providers/ai-provider.interface';
-import { LoggerService } from '@/shared';
+import { LoggerService, RedisService } from '@/shared';
 import { Injectable } from '@nestjs/common';
 import { VocabWithTextTargets } from '../../vocab-trainer/utils';
 import { AI_TASK } from '../constants/ai-task.constant';
 import { AiGenerationException } from '../exceptions';
+import { AiBatchRunOptions, clearGenerationBatchCache, runAiBatches } from '../utils/ai-batch.util';
 import { unwrapItems } from '../utils/ai-items.util';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
 import { VocabForTextTargets } from '../utils/ai-text-types.util';
@@ -32,9 +33,10 @@ export class AiFillInBlankChoiceService {
         private readonly aiTaskRunner: AiTaskRunner,
         private readonly languageNameService: AiLanguageNameService,
         private readonly logger: LoggerService,
+        private readonly redis: RedisService,
     ) {}
 
-    public async generateFillInBlankChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, call: AiCallOptions = {}): Promise<MultipleChoiceQuestion[]> {
+    public async generateFillInBlankChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, runOptions: AiBatchRunOptions = {}): Promise<MultipleChoiceQuestion[]> {
         if (vocabList.length === 0) return [];
 
         const preparedItems = await this.prepareVocabItems(vocabList);
@@ -42,18 +44,29 @@ export class AiFillInBlankChoiceService {
             return [];
         }
 
-        const questions: MultipleChoiceQuestion[] = [];
-
+        const batches: PreparedGapItem[][] = [];
         for (let index = 0; index < preparedItems.length; index += AiFillInBlankChoiceService.GENERATION_BATCH_SIZE) {
-            const batchItems = preparedItems.slice(index, index + AiFillInBlankChoiceService.GENERATION_BATCH_SIZE);
-            const batchQuestions = await this.generateBatchQuestions(batchItems, userId, call);
-            questions.push(...batchQuestions);
+            batches.push(preparedItems.slice(index, index + AiFillInBlankChoiceService.GENERATION_BATCH_SIZE));
         }
+
+        const scope = 'fill-in-blank-choice';
+        const batchResults = await runAiBatches<MultipleChoiceQuestion[]>({
+            scope,
+            batchCount: batches.length,
+            options: runOptions,
+            logger: this.logger,
+            redis: this.redis,
+            invoke: async (batchNumber, call) => this.generateBatchQuestions(batches[batchNumber], userId, call),
+        });
+        const questions = batchResults.flat();
 
         // An empty exam must fail the job, not be saved as a finished exam with no questions
         if (questions.length === 0) {
             throw new AiGenerationException('AI returned no usable fill-in-the-blank questions');
         }
+
+        // The run finished, so the next run for this trainer must build new questions, not reuse these batches
+        await clearGenerationBatchCache(this.redis, runOptions.jobKey, scope);
 
         return questions;
     }

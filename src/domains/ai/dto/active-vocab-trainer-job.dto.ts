@@ -11,6 +11,18 @@ export interface ActiveVocabTrainerJob {
     userId: string;
     createdAt: string;
     attempt: number;
+    /** Batches done and total, set by a generation job while it runs. */
+    progress?: { done: number; total: number };
+}
+
+/**
+ * What a trainer row shows about its AI job (B10). `estimateSeconds` only when queued; `progress` only when running.
+ * `failed` when the last generation failed for good and no job was submitted since.
+ */
+export interface TrainerQueueState {
+    state: 'queued' | 'running' | 'stopping' | 'failed';
+    estimateSeconds?: number;
+    progress?: { done: number; total: number };
 }
 
 export interface ActiveJobResponse {

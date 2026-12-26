@@ -15,6 +15,7 @@ export enum RedisPrefix {
     VOCAB_RELATED = 'vocab-related:',
     CHAT = 'chat:',
     VERIFICATION_RESEND = 'verification-resend:',
+    AI = 'ai:',
 }
 
 export class RedisKeyManager {

@@ -34,4 +34,8 @@ describe('toExamJobStatus', () => {
     test('uses the generating state for generation queues', () => {
         expect(toExamJobStatus(snapshot({ state: 'active', queueName: 'multiple-choice-generation' }), 'j1').status).toBe('generating');
     });
+
+    test.each(['fill-in-blank-choice-generation', 'dialogue-generation'] as const)('uses the generating state for the %s queue', (queueName) => {
+        expect(toExamJobStatus(snapshot({ state: 'active', queueName }), 'j1').status).toBe('generating');
+    });
 });

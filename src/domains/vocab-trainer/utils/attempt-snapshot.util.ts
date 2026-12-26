@@ -36,7 +36,7 @@ export type AudioSnapshot = Pick<
 
 type RegradeBase = { vocabTrainerId: string; userId: string; submittedAt: string };
 export type RegradeFillInBlankPayload = RegradeBase & FillInBlankSnapshot & { countsAsAttempt: boolean };
-export type RegradeAudioPayload = RegradeBase & AudioSnapshot;
+export type RegradeAudioPayload = RegradeBase & AudioSnapshot & { countsAsAttempt: boolean };
 export type RegradePayload = RegradeFillInBlankPayload | RegradeAudioPayload;
 
 /** Plain JSON of a snapshot. Drops undefined values, so the stored form reads back the same. */
@@ -53,10 +53,10 @@ export function toRegradePayload(attempt: Pick<VocabTrainerAttempt, 'kind' | 'tr
     };
     const snapshot = attempt.answersSnapshot as object;
 
+    // The decision of the submit is reused as it was stored. A regrade never checks the trainer again.
     if (attempt.kind === ATTEMPT_KIND.AUDIO) {
-        return { ...base, ...(snapshot as AudioSnapshot) };
+        return { ...base, ...(snapshot as AudioSnapshot), countsAsAttempt: attempt.countsAsAttempt };
     }
 
-    // The decision of the submit is reused as it was stored. A regrade never checks the trainer again.
     return { ...base, ...(snapshot as FillInBlankSnapshot), countsAsAttempt: attempt.countsAsAttempt };
 }

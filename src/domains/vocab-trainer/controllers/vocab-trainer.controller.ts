@@ -20,6 +20,7 @@ import {
     FsrsReviewQueueQueryInput,
     UpdateFsrsSettingsInput,
     VocabTrainerDeleteBulkInput,
+    ExamJobCancelDto,
     ExamJobStatusDto,
     VocabTrainerDto,
     VocabTrainerInput,
@@ -88,6 +89,15 @@ export class VocabTrainerController {
     @ApiResponse({ status: HttpStatus.OK, type: ExamJobStatusDto })
     public async getExamJobStatus(@Param('id') id: string, @Param('jobId') jobId: string, @CurrentUser() user: User): Promise<ExamJobStatusDto> {
         return this.vocabTrainerService.getExamJobStatus(user.id, id, jobId);
+    }
+
+    @Post(':id/exam/jobs/:jobId/cancel')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
+    @ApiOperation({ summary: 'Cancel a queued or running exam generation or grading job' })
+    @ApiResponse({ status: HttpStatus.OK, type: ExamJobCancelDto })
+    public async cancelExamJob(@Param('id') id: string, @Param('jobId') jobId: string, @CurrentUser() user: User): Promise<ExamJobCancelDto> {
+        return this.vocabTrainerService.cancelExamJob(user.id, id, jobId);
     }
 
     @Patch(':id/exam')

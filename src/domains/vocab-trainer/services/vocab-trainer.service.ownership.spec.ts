@@ -35,10 +35,11 @@ function createFakes(ownedCount: number) {
         findById: jest.fn().mockResolvedValue(trainerRow()),
         inTransaction: jest.fn().mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => work({})),
         replaceVocabTrainerWordAssignments: jest.fn().mockResolvedValue(trainerRow()),
+        updateVocabTrainerFields: jest.fn().mockResolvedValue(trainerRow()),
     };
     const service = new VocabTrainerService(
         repo as unknown as VocabTrainerRepository,
-        {} as never,
+        { getActiveJobForTrainer: jest.fn().mockResolvedValue(null) } as never,
         {} as never,
         {} as never,
         {} as never,

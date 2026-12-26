@@ -1,4 +1,5 @@
 import type { Job } from 'bull';
+import { lockReleasingDispatcher } from '../testing/ai-dispatcher-test-kit';
 import { StaleAiJobError } from '../utils/ai-job.util';
 import { DialogueGenerationProcessor } from './dialogue-generation.processor';
 
@@ -20,8 +21,8 @@ const jobData = {
     queueName: 'dialogue-generation' as const,
 };
 
-function createJob(): Job<typeof jobData> {
-    return { id: 'job-1', data: jobData, attemptsMade: 0, opts: { attempts: 3 }, timestamp: Date.now(), discard: jest.fn() } as unknown as Job<typeof jobData>;
+function createJob(attemptsMade = 0): Job<typeof jobData> {
+    return { id: 'job-1', data: jobData, attemptsMade, opts: { attempts: 3 }, timestamp: Date.now(), discard: jest.fn() } as unknown as Job<typeof jobData>;
 }
 
 describe('DialogueGenerationProcessor', () => {
@@ -36,8 +37,9 @@ describe('DialogueGenerationProcessor', () => {
         const gateway = { emitDialogueGenerationProgress: jest.fn() };
         const repository = { updateVocabTrainerFields: jest.fn().mockResolvedValue(undefined) };
 
-        const processor = new DialogueGenerationProcessor(logger as never, aiService as never, lock as never, gateway as never, repository as never);
-        return { processor, aiService, lock, gateway, repository };
+        const dispatcher = Object.assign(lockReleasingDispatcher(lock), { markGenerationFailed: jest.fn().mockResolvedValue(undefined) });
+        const processor = new DialogueGenerationProcessor(logger as never, aiService as never, lock as never, gateway as never, repository as never, dispatcher);
+        return { processor, aiService, lock, gateway, repository, dispatcher };
     }
 
     it('writes the generated dialogue to the trainer and releases the lock', async () => {
@@ -49,19 +51,41 @@ describe('DialogueGenerationProcessor', () => {
 
         // Assert
         expect(aiService.generateDialogueForVocabs).toHaveBeenCalledWith(['xin chào'], ['hello'], 'vi', 'en', 'user-1');
-        expect(repository.updateVocabTrainerFields).toHaveBeenCalledWith('trainer-1', { questionAnswers: dialogue });
-        expect(gateway.emitDialogueGenerationProgress).toHaveBeenLastCalledWith('user-1', 'job-1', 'completed', { dialogue });
-        expect(lock.releaseIfOwned).toHaveBeenCalledWith('user-1', 'lock-1');
-        expect(result).toEqual({ dialogue });
+        expect(repository.updateVocabTrainerFields).toHaveBeenCalledWith('trainer-1', { questionAnswers: dialogue, questionsGeneratedAt: expect.any(Date) });
+        expect(gateway.emitDialogueGenerationProgress).toHaveBeenLastCalledWith('user-1', 'job-1', 'completed', { questions: dialogue });
+        expect(lock.releaseIfOwned).toHaveBeenCalledWith({ trainerId: 'trainer-1', jobType: 'audio-dialogue' }, 'lock-1');
+        expect(result).toEqual({ questions: dialogue });
     });
 
     it('skips the AI call when the job no longer owns the user lock', async () => {
         // Arrange
-        const { processor, aiService, repository } = createProcessor(false);
+        const { processor, aiService, repository, dispatcher } = createProcessor(false);
 
         // Act & Assert
         await expect(processor.processDialogueGeneration(createJob())).rejects.toBeInstanceOf(StaleAiJobError);
         expect(aiService.generateDialogueForVocabs).not.toHaveBeenCalled();
         expect(repository.updateVocabTrainerFields).not.toHaveBeenCalled();
+        expect(dispatcher.markGenerationFailed).not.toHaveBeenCalled();
+    });
+
+    it('marks the generation as failed for good, before it releases the lock', async () => {
+        // Arrange
+        const { processor, aiService, lock, dispatcher } = createProcessor(true);
+        aiService.generateDialogueForVocabs.mockRejectedValueOnce(new Error('provider down'));
+
+        // Act & Assert
+        await expect(processor.processDialogueGeneration(createJob(2))).rejects.toThrow('provider down');
+        expect(dispatcher.markGenerationFailed).toHaveBeenCalledWith('trainer-1');
+        expect(dispatcher.markGenerationFailed.mock.invocationCallOrder[0]).toBeLessThan(lock.releaseIfOwned.mock.invocationCallOrder[0]);
+    });
+
+    it('does not mark a failure that a retry can still fix', async () => {
+        // Arrange
+        const { processor, aiService, dispatcher } = createProcessor(true);
+        aiService.generateDialogueForVocabs.mockRejectedValueOnce(new Error('timeout'));
+
+        // Act & Assert
+        await expect(processor.processDialogueGeneration(createJob(0))).rejects.toThrow('timeout');
+        expect(dispatcher.markGenerationFailed).not.toHaveBeenCalled();
     });
 });

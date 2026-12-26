@@ -24,6 +24,8 @@ export interface AudioEvaluationJobData extends VocabTrainerJobMetadata {
     vocabTrainerId: string;
     /** The submit time, ISO. The processor writes only while the stored submit still has this time (#17). Absent on older jobs: the job time. */
     submittedAt?: string;
+    /** Decided when the job was queued, under the user's job lock. Absent on older jobs: counted, as for fill-in-blank (#17). */
+    countsAsAttempt?: boolean;
 }
 
 export interface MultipleChoiceGenerationJobData extends VocabTrainerJobMetadata {

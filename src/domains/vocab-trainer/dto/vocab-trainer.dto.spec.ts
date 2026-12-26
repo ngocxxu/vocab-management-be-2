@@ -56,4 +56,141 @@ describe('VocabTrainerDto', () => {
         expect(dto.gradingStatus).toBeNull();
         expect(dto.regradeCount).toBe(0);
     });
+
+    describe('hasUsableQuestions', () => {
+        const savedQuestions = [{ speaker: 'A', text: 'hello' }];
+
+        test('is true when questions were saved and the trainer was not submitted since (Start exam)', () => {
+            // Arrange
+            const entity = { ...baseEntity, questionType: QuestionType.TRANSLATION_AUDIO, questionAnswers: savedQuestions, lastExamSubmittedAt: null } as unknown as VocabTrainer;
+
+            // Act
+            const dto = new VocabTrainerDto(entity);
+
+            // Assert
+            expect(dto.hasUsableQuestions).toBe(true);
+        });
+
+        test('is false after a submit, because the next exam regenerates the questions (Create test)', () => {
+            // Arrange
+            const entity = {
+                ...baseEntity,
+                questionType: QuestionType.TRANSLATION_AUDIO,
+                questionAnswers: savedQuestions,
+                lastExamSubmittedAt: new Date('2026-11-23T10:00:00.000Z'),
+            } as unknown as VocabTrainer;
+
+            // Act
+            const dto = new VocabTrainerDto(entity);
+
+            // Assert
+            expect(dto.hasUsableQuestions).toBe(false);
+        });
+
+        test('saved questions made after the last submit are usable, so the list shows Start exam', () => {
+            // Arrange
+            const entity = {
+                ...baseEntity,
+                questionType: QuestionType.TRANSLATION_AUDIO,
+                questionAnswers: savedQuestions,
+                lastExamSubmittedAt: new Date('2026-11-23T10:00:00.000Z'),
+                questionsGeneratedAt: new Date('2026-11-23T11:00:00.000Z'),
+            } as unknown as VocabTrainer;
+
+            // Act
+            const dto = new VocabTrainerDto(entity);
+
+            // Assert
+            expect(dto.hasUsableQuestions).toBe(true);
+        });
+
+        test('is false when no questions are saved', () => {
+            // Arrange
+            const entity = { ...baseEntity, questionType: QuestionType.TRANSLATION_AUDIO, questionAnswers: [], lastExamSubmittedAt: null } as unknown as VocabTrainer;
+
+            // Act
+            const dto = new VocabTrainerDto(entity);
+
+            // Assert
+            expect(dto.hasUsableQuestions).toBe(false);
+        });
+    });
+});
+
+describe('VocabTrainerDto.questionAnswers for fill-in-blank-choice', () => {
+    test('keeps content, options and correct answer of each saved question', () => {
+        // Arrange
+        const savedQuestion = {
+            correctAnswer: 'Xin chào',
+            type: 'textSource',
+            content: 'Choose the meaning of "Hello"',
+            options: [
+                { label: '1', value: 'Xin chào' },
+                { label: '2', value: 'Tạm biệt' },
+            ],
+        };
+        const entity = {
+            id: 'trainer-1',
+            name: 'Week 1',
+            status: TrainerStatus.PENDING,
+            questionType: QuestionType.FILL_IN_BLANK_CHOICE,
+            mode: TrainerMode.CLASSIC,
+            questionAnswers: [savedQuestion],
+            lastExamSubmittedAt: null,
+        } as unknown as VocabTrainer;
+
+        // Act
+        const dto = new VocabTrainerDto(entity);
+
+        // Assert
+        expect(dto.questionAnswers).toEqual([savedQuestion]);
+    });
+});
+
+describe('VocabTrainerDto.wordsLocked', () => {
+    const entityWith = (overrides: Partial<VocabTrainer>): VocabTrainer =>
+        ({
+            id: 'trainer-1',
+            name: 'Week 1',
+            status: TrainerStatus.PENDING,
+            questionType: QuestionType.MULTIPLE_CHOICE,
+            mode: TrainerMode.CLASSIC,
+            userId: 'user-1',
+            reminderTime: 0,
+            countTime: 0,
+            setCountTime: 0,
+            reminderDisabled: false,
+            reminderRepeat: 0,
+            reminderLastRemind: new Date('2026-11-01T00:00:00.000Z'),
+            lastExamSubmittedAt: null,
+            vocabAssignments: [],
+            results: [],
+            attempt: null,
+            ...overrides,
+        }) as unknown as VocabTrainer;
+
+    test('is true for a Classic test that was submitted, even when it has no AI attempt', () => {
+        // Arrange
+        const entity = entityWith({ lastExamSubmittedAt: new Date('2026-11-02T00:00:00.000Z') });
+
+        // Act
+        const dto = new VocabTrainerDto(entity);
+
+        // Assert
+        expect(dto.wordsLocked).toBe(true);
+        expect(dto.lastSubmittedAt).toBeNull();
+    });
+
+    test('is false for a Classic test that was never submitted', () => {
+        // Arrange / Act / Assert
+        expect(new VocabTrainerDto(entityWith({})).wordsLocked).toBe(false);
+    });
+
+    test('is false for an FSRS test, even after a submit', () => {
+        // Arrange
+        const entity = entityWith({ mode: TrainerMode.FSRS, lastExamSubmittedAt: new Date('2026-11-02T00:00:00.000Z') });
+
+        // Act / Assert
+        expect(new VocabTrainerDto(entity).wordsLocked).toBe(false);
+    });
 });

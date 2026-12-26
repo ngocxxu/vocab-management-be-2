@@ -5,3 +5,5 @@ export * from './pass-rules.util';
 export * from './vocab-id-map.util';
 export * from './attempt-snapshot.util';
 export * from './fill-in-blank-evaluation.util';
+export * from './saved-questions.util';
+export * from './word-lock.util';

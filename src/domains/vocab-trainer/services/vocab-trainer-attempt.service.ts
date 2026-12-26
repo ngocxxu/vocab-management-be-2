@@ -103,17 +103,23 @@ export class VocabTrainerAttemptService {
         };
     }
 
-    /** The two queue hooks of an audio submit. Audio never counts a Pass, so the decision is only the submit time (#17). */
+    /**
+     * The two queue hooks of an audio submit that the AI grades (#17). Same as fill-in-blank: `decideAttempt` runs under the user's
+     * job lock and only when the submit starts the job, and `recordAttempt` writes the submit before the job is queued.
+     */
     public audioHooks(trainerId: string, userId: string, snapshot: object) {
         return {
-            decideAttempt: (): AudioAttemptDecision => ({ submittedAt: new Date().toISOString() }),
+            decideAttempt: async (): Promise<AudioAttemptDecision> => ({
+                countsAsAttempt: await this.resolveCountsAsAttempt(trainerId, userId),
+                submittedAt: new Date().toISOString(),
+            }),
             recordAttempt: async (decision: AudioAttemptDecision): Promise<AttemptUndo> =>
                 this.vocabTrainerRepository.recordAttemptSubmit({
                     trainerId,
                     userId,
                     kind: ATTEMPT_KIND.AUDIO,
                     submittedAt: new Date(decision.submittedAt),
-                    countsAsAttempt: false,
+                    countsAsAttempt: decision.countsAsAttempt,
                     answersSnapshot: toSnapshotJson(snapshot),
                 }),
         };

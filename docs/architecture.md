@@ -464,6 +464,7 @@ erDiagram
         int reminderRepeat
         datetime reminderLastRemind
         datetime lastExamSubmittedAt
+        datetime questionsGeneratedAt
         QuestionType questionType
         json questionAnswers
         string userId FK

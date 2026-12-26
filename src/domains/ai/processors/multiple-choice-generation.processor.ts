@@ -7,9 +7,10 @@ import type { Job } from 'bull';
 import { NotificationGateway } from '../../platform/events/gateway/notification.gateway';
 import { EReminderType } from '../../reminder/utils';
 import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
+import { AiJobDispatcherService, type JobRef } from '../services/ai-job-dispatcher.service';
 import { AiService } from '../services/ai.service';
 import { VocabTrainerJobLockService } from '../services/vocab-trainer-job-lock.service';
-import { classifyAiJobFailure, StaleAiJobError, withAiCallTimeout } from '../utils/ai-job.util';
+import { AiJobCancelledError, classifyAiJobFailure, StaleAiJobError } from '../utils/ai-job.util';
 
 @Injectable()
 @Processor(EReminderType.MULTIPLE_CHOICE_GENERATION)
@@ -20,6 +21,7 @@ export class MultipleChoiceGenerationProcessor {
         private readonly vocabTrainerJobLockService: VocabTrainerJobLockService,
         private readonly notificationGateway: NotificationGateway,
         private readonly vocabTrainerRepository: VocabTrainerRepository,
+        private readonly dispatcher: AiJobDispatcherService,
     ) {}
 
     @Process({
@@ -29,22 +31,37 @@ export class MultipleChoiceGenerationProcessor {
     public async processMultipleChoiceGeneration(job: Job<MultipleChoiceGenerationJobData>): Promise<object> {
         const { vocabTrainerId, vocabList, userId, lockToken } = job.data;
         const jobId = String(job.id ?? '');
+        const scope = { trainerId: vocabTrainerId, jobType: 'multiple-choice' as const };
+        const ref: JobRef = { ...scope, userId, jobId, lockToken };
+        const signal = this.dispatcher.beginRun(jobId);
 
         try {
-            const ownsLock = await this.vocabTrainerJobLockService.isOwner(userId, String(jobId), lockToken);
+            await this.dispatcher.throwIfCancelled(jobId);
+            const ownsLock = await this.vocabTrainerJobLockService.isOwner(scope, jobId, lockToken);
             if (!ownsLock) {
                 this.logger.warn(`Skipping stale multiple choice generation job ${jobId} for user ${userId}`);
                 throw new StaleAiJobError(jobId, userId);
             }
 
-            await this.vocabTrainerJobLockService.refreshLock(userId, lockToken, job.attemptsMade);
+            await this.vocabTrainerJobLockService.refreshLock(scope, lockToken, job.attemptsMade);
             this.logger.info(`Processing multiple choice generation job ${job.id} for user ${userId}`);
 
             this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'generating');
 
-            const questions = await withAiCallTimeout(async (call) => this.aiService.generateMultipleChoiceQuestions(vocabList, userId, call), 'Multiple choice generation');
+            // No job-wide timeout: each batch has its own timeout inside the service. Each finished batch renews the lock and stores progress.
+            const questions = await this.aiService.generateMultipleChoiceQuestions(vocabList, userId, {
+                // Keyed by trainer, not job: a run after a failure reuses the batches that already finished.
+                jobKey: vocabTrainerId,
+                signal,
+                isCancelled: async () => this.dispatcher.isCancelled(jobId),
+                onBatchDone: async (progress) => {
+                    await this.vocabTrainerJobLockService.refreshLock(scope, lockToken, job.attemptsMade, progress);
+                },
+            });
 
+            await this.dispatcher.throwIfCancelled(jobId);
             await this.vocabTrainerRepository.updateVocabTrainerFields(vocabTrainerId, {
+                questionsGeneratedAt: new Date(),
                 questionAnswers: questions.map((question) => ({
                     correctAnswer: question.correctAnswer,
                     type: question.type,
@@ -59,7 +76,7 @@ export class MultipleChoiceGenerationProcessor {
             // Also stored by Bull as the job's return value, which the job-status endpoint serves.
             const completed = { questions };
             this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'completed', completed);
-            await this.vocabTrainerJobLockService.releaseIfOwned(userId, lockToken);
+            await this.dispatcher.finishJob(ref);
 
             this.logger.info(`Multiple choice generation job ${job.id} completed successfully`);
             return completed;
@@ -69,8 +86,16 @@ export class MultipleChoiceGenerationProcessor {
 
             const { permanent, finalAttempt } = classifyAiJobFailure(job, error);
             if (finalAttempt) {
-                this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'failed', { error: errorMessage });
-                await this.vocabTrainerJobLockService.releaseIfOwned(userId, lockToken);
+                // A cancel is not a failure to show: the user already saw the row go back to idle.
+                if (!(error instanceof AiJobCancelledError)) {
+                    this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'failed', { error: errorMessage });
+                }
+                // Marked before finishJob: once the lock is free, a new submit clears the mark. A stale job lost the lock to a newer job,
+                // which owns the row now, so it does not mark.
+                if (!(error instanceof AiJobCancelledError) && !(error instanceof StaleAiJobError)) {
+                    await this.dispatcher.markGenerationFailed(vocabTrainerId);
+                }
+                await this.dispatcher.finishJob(ref);
             } else {
                 this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'generating');
             }
@@ -79,6 +104,8 @@ export class MultipleChoiceGenerationProcessor {
             }
 
             throw error;
+        } finally {
+            this.dispatcher.endRun(jobId);
         }
     }
 }

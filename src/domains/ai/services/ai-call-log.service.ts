@@ -27,6 +27,24 @@ export class AiCallLogService {
         }
     }
 
+    /** Daily at 03:20, before the purge at 03:30. Each app instance may run it: each day's row is overwritten with the same totals. */
+    @Cron('20 3 * * *', { name: 'ai-call-log-rollup' })
+    public async rollupOnSchedule(): Promise<void> {
+        try {
+            const written = await this.rollupRecentDays();
+            this.logger.info(`ai_call_log rollup: wrote ${written} daily rows for the last ${AI_CALL_LOG.ROLLUP_LOOKBACK_DAYS} days`);
+        } catch (error: unknown) {
+            const message = error instanceof Error ? error.message : String(error);
+            this.logger.error(`ai_call_log rollup failed: ${message}`);
+            captureSentryException(error);
+        }
+    }
+
+    /** Mean latency of the last `limit` successful calls, or null when none. */
+    public async recentOkLatencyAverageMs(limit: number): Promise<number | null> {
+        return this.repository.recentOkLatencyAverageMs(limit);
+    }
+
     /** Fire and forget. A failed write is logged and reported, and never fails the AI call it describes. */
     public record(entry: AiCallLogInput): void {
         void this.repository.create(entry).catch((error: unknown) => {
@@ -40,5 +58,15 @@ export class AiCallLogService {
     public async purgeExpired(now: Date = new Date()): Promise<number> {
         const cutoff = new Date(now.getTime() - AI_CALL_LOG.RETENTION_DAYS * MS_PER_DAY);
         return this.repository.deleteCreatedBefore(cutoff);
+    }
+
+    /** Rolls up each complete UTC day in the lookback window, yesterday first. Returns the number of rows written. */
+    public async rollupRecentDays(now: Date = new Date()): Promise<number> {
+        let written = 0;
+        for (let daysAgo = 1; daysAgo <= AI_CALL_LOG.ROLLUP_LOOKBACK_DAYS; daysAgo++) {
+            const day = new Date(now.getTime() - daysAgo * MS_PER_DAY).toISOString().slice(0, 10);
+            written += await this.repository.upsertDailyRollup(day);
+        }
+        return written;
     }
 }

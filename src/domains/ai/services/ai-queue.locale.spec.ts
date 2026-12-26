@@ -1,3 +1,4 @@
+import { forwardingDispatcher } from '../testing/ai-dispatcher-test-kit';
 import { AiQueueService } from './ai-queue.service';
 
 describe('AiQueueService locale', () => {
@@ -9,8 +10,11 @@ describe('AiQueueService locale', () => {
             releaseIfOwned: jest.fn(),
             toResponse: jest.fn(),
         };
+        const dispatcher = forwardingDispatcher(async (job) => {
+            await fillInBlankProducer.evaluateAnswers(job.data as never, { jobId: job.jobId });
+        });
         const unused = {} as never;
-        const service = new AiQueueService(unused, unused, unused, fillInBlankProducer as never, lock as never, unused);
+        const service = new AiQueueService(unused, unused, unused, fillInBlankProducer as never, lock as never, unused, dispatcher);
 
         // Act
         await service.queueFillInBlankEvaluation({

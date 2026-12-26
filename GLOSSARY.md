@@ -79,8 +79,24 @@ The `GET /auth/verify` round-trip a client makes to learn which User the present
 _Avoid_: Token verification, Auth check, Verify (too generic: say which one)
 
 **Exam job**:
-A background run for one vocab trainer's exam: either generating its questions or grading a submission. A User has at most one Exam job in flight at a time. Starting a second for the same trainer and kind re-attaches to the running one; starting any other is refused.
+A background run for one vocab trainer's exam: either generating its questions or grading a submission. A User has at most one Exam job running at a time. Other Exam jobs of the User wait as Queued and start in turn with other Users (see Dispatcher). Starting a second for the same trainer and kind re-attaches to the one in progress.
 _Avoid_: Task, AI job, Lock (that means a real Postgres row lock)
+
+**Dispatcher**:
+The code that decides when an Exam job may start: at most one running per User, turns taken round-robin across Users, and a global cap on running jobs (M). Design in ADR 0011.
+_Avoid_: Scheduler (the 30-second tick is the scheduler; it only runs the dispatcher again), Queue manager
+
+**Queued**:
+An Exam job waiting for the Dispatcher. The UI shows an estimated wait, never a queue position.
+_Avoid_: Pending, Waiting
+
+**Running slot**:
+The one running entry a User holds in the Dispatcher while an Exam job of theirs runs. The number of running slots across Users is the running job count checked against M.
+_Avoid_: Lock (the trainer lock is a separate Redis key per trainer and job type), Worker
+
+**Call permit**:
+One of N slots that cap how many AI provider calls run at once across all Exam jobs. A call waits for a permit in FIFO order.
+_Avoid_: Lock, Token (a token is an AI model token)
 
 **Terminal status**:
 `completed` or `failed`: the final outcome of an Exam job. Once an Exam job has reached it, nothing about that job changes. A failed attempt that will be retried is not terminal, so the client keeps waiting.

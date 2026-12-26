@@ -1,10 +1,11 @@
 import type { AiCallOptions } from '../providers/ai-provider.interface';
-import { LoggerService } from '@/shared';
+import { LoggerService, RedisService } from '@/shared';
 import { Injectable } from '@nestjs/common';
 import { VocabWithTextTargets } from '../../vocab-trainer/utils';
 import { AI_TASK } from '../constants/ai-task.constant';
 import { AiGenerationException } from '../exceptions';
-import { unwrapItems } from '../utils/ai-items.util';
+import { AiBatchRunOptions, clearGenerationBatchCache, runAiBatches } from '../utils/ai-batch.util';
+import { findItemArray, unwrapItems } from '../utils/ai-items.util';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
 import { TextTargetRecord, VocabForTextTargets } from '../utils/ai-text-types.util';
 import { buildChoiceQuestions, isAiChoiceItem } from '../utils/choice-question.util';
@@ -27,14 +28,16 @@ type PreparedVocabItem = {
 @Injectable()
 export class AiMultipleChoiceService {
     private static readonly GENERATION_BATCH_SIZE = 3;
+    private static readonly RAW_REPLY_LOG_LENGTH = 500;
 
     public constructor(
         private readonly aiTaskRunner: AiTaskRunner,
         private readonly languageNameService: AiLanguageNameService,
         private readonly logger: LoggerService,
+        private readonly redis: RedisService,
     ) {}
 
-    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, call: AiCallOptions = {}): Promise<MultipleChoiceQuestion[]> {
+    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, runOptions: AiBatchRunOptions = {}): Promise<MultipleChoiceQuestion[]> {
         if (vocabList.length === 0) return [];
 
         const preparedItems = await this.prepareVocabItems(vocabList);
@@ -42,18 +45,29 @@ export class AiMultipleChoiceService {
             return [];
         }
 
-        const questions: MultipleChoiceQuestion[] = [];
-
+        const batches: PreparedVocabItem[][] = [];
         for (let index = 0; index < preparedItems.length; index += AiMultipleChoiceService.GENERATION_BATCH_SIZE) {
-            const batchItems = preparedItems.slice(index, index + AiMultipleChoiceService.GENERATION_BATCH_SIZE);
-            const batchQuestions = await this.generateBatchQuestions(batchItems, userId, call);
-            questions.push(...batchQuestions);
+            batches.push(preparedItems.slice(index, index + AiMultipleChoiceService.GENERATION_BATCH_SIZE));
         }
+
+        const scope = 'multiple-choice';
+        const batchResults = await runAiBatches<MultipleChoiceQuestion[]>({
+            scope,
+            batchCount: batches.length,
+            options: runOptions,
+            logger: this.logger,
+            redis: this.redis,
+            invoke: async (batchNumber, call) => this.generateBatchQuestions(batches[batchNumber], userId, call),
+        });
+        const questions = batchResults.flat();
 
         // An empty exam must fail the job, not be saved as a finished exam with no questions
         if (questions.length === 0) {
             throw new AiGenerationException('AI returned no usable multiple-choice questions');
         }
+
+        // The run finished, so the next run for this trainer must build new questions, not reuse these batches
+        await clearGenerationBatchCache(this.redis, runOptions.jobKey, scope);
 
         return questions;
     }
@@ -153,7 +167,7 @@ Return JSON only. No prose. No markdown. No comments.
             provider.generateContent(prompt, userId, { json: true, ...options }),
         );
 
-        const batchResponse = unwrapItems(parseJsonOrThrow<unknown>(text), isAiChoiceItem);
+        const batchResponse = unwrapItems(this.parseReplyOrLog(text), isAiChoiceItem);
         const { questions, droppedQuestions } = buildChoiceQuestions(batchResponse, vocabItems.length);
         droppedQuestions.forEach(({ vocabIndex, reason }) => {
             this.logger.warn(`Dropped multiple-choice question for vocabIndex ${vocabIndex}: ${reason}`);
@@ -167,5 +181,20 @@ Return JSON only. No prose. No markdown. No comments.
                 options: question.options,
             }),
         );
+    }
+
+    /** Parses the AI reply. On failure, logs the start of the raw reply so the bad shape can be seen. */
+    private parseReplyOrLog(text: string): unknown {
+        const preview = text.slice(0, AiMultipleChoiceService.RAW_REPLY_LOG_LENGTH).replace(/\s+/g, ' ');
+        try {
+            const parsed = parseJsonOrThrow<unknown>(text);
+            if (!findItemArray(parsed)) {
+                this.logger.warn(`Multiple-choice reply has no items array. Raw reply (first ${AiMultipleChoiceService.RAW_REPLY_LOG_LENGTH} chars): ${preview}`);
+            }
+            return parsed;
+        } catch (error: unknown) {
+            this.logger.warn(`Multiple-choice reply is not valid JSON. Raw reply (first ${AiMultipleChoiceService.RAW_REPLY_LOG_LENGTH} chars): ${preview}`);
+            throw error;
+        }
     }
 }
