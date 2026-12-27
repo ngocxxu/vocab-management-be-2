@@ -45,6 +45,7 @@ import { maxVocabsPerTrainer, splitVocabIdsIntoTrainers } from '../utils/classic
 import { assertTrainerUpdateAllowed, assertValidTrainerCreate } from '../utils/fsrs-trainer-rules';
 import { assertReminderSettings } from '../utils/pass-rules.util';
 import { isExamStale } from '../utils/saved-questions.util';
+import { buildTranslationAudioExam, type TranslationAudioExamPayload } from '../utils/translation-audio-exam.util';
 import { isWordsLocked } from '../utils/word-lock.util';
 import { FsrsDefaultsService } from './fsrs-defaults.service';
 import { VocabTrainerAttemptService } from './vocab-trainer-attempt.service';
@@ -320,7 +321,7 @@ export class VocabTrainerService {
             }
         }
 
-        const trainerDto = this.vocabTrainerMapper.toResponse(trainer);
+        const trainerDto = this.vocabTrainerMapper.toResponse(trainer, this.translationAudioExamOf(trainer));
         if ((trainer as VocabTrainer & { jobId?: string }).jobId) {
             trainerDto.jobId = (trainer as VocabTrainer & { jobId?: string }).jobId;
         }
@@ -957,5 +958,14 @@ export class VocabTrainerService {
         if (trainer.mode === TrainerMode.FSRS) {
             throw new VocabTrainerBadRequestException('An FSRS trainer is reviewed through the FSRS review API, not submitted as an exam');
         }
+    }
+
+    /** Read-only extras for the translation-audio exam screen. questionAnswers itself stays { speaker, text }. */
+    private translationAudioExamOf(trainer: VocabTrainer): TranslationAudioExamPayload | undefined {
+        if (trainer.questionType !== QuestionType.TRANSLATION_AUDIO) {
+            return undefined;
+        }
+        const vocabs = (trainer as VocabTrainer & { vocabAssignments: Array<{ vocab: VocabWithTextTargets }> }).vocabAssignments.map((a) => a.vocab);
+        return buildTranslationAudioExam(vocabs, trainer.questionAnswers);
     }
 }

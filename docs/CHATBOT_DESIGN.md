@@ -16,7 +16,7 @@ ChatGateway (WebSocket)
   │  subscribe to chat:{userId}:done / :error / :event on connect
   │  save user message
   ▼
-BullMQ Queue: "ai-chat"
+Bull Queue: "ai-chat"
   │  priority: ADMIN=10 │ MEMBER=5 │ GUEST=1
   │  attempts: 3, backoff: exponential 2s
   │  timeout: 60s
@@ -39,7 +39,7 @@ Redis Pub/Sub ──► ChatGateway ──► Client
 
 **Why no streaming:** API-key-based providers (OmniRoute, OpenRouter, Gemini, Groq) work well as request/response. Streaming adds complexity (chunked delivery, reconnect logic, partial renders) with no real benefit for typical short AI responses.
 
-**Why BullMQ:** rate-limit AI API, auto-retry, priority queue per tier.
+**Why Bull:** rate-limit AI API, auto-retry, priority queue per tier.
 
 **Why Redis Pub/Sub:** Worker and Gateway may run on different pods. EventEmitter is process-local.
 
@@ -103,7 +103,7 @@ Client flow: send message → show loading spinner → receive `ai_done { conten
 3. ChatService:
    ├── Save ChatMessage { userId, role: USER, content }
    ├── Emit message_queued { messageId } → client shows loading
-   └── try { Enqueue BullMQ job { userId, messageId, tier } }
+   └── try { Enqueue Bull job { userId, messageId, tier } }
        catch → emit ai_error { message: 'Failed to queue request', retryable: true }
                (keep orphaned user message — audit trail)
 ```
@@ -111,7 +111,7 @@ Client flow: send message → show loading spinner → receive `ai_done { conten
 ### 4.2 Worker processes job
 
 ```
-1. Dequeue from BullMQ
+1. Dequeue from Bull
 
 2. Check Redis cancel flag: chat:{userId}:cancelled
    └── If set → delete flag, publish chat:{userId}:done { content: '' }, exit
@@ -143,7 +143,7 @@ Client flow: send message → show loading spinner → receive `ai_done { conten
    │     exit — skip the rest of the loop
    └── Any other reply → save and publish as normal
 
-7. Agentic loop (per-tier max iterations: GUEST=2, MEMBER=3, ADMIN=4):
+7. Agentic loop (per-tier max iterations: GUEST=3, MEMBER=7, ADMIN=10):
    ├── Map McpTool[] → McpToolDeclaration[] (zod-to-json-schema)
    ├── Call provider.chat({ systemPrompt, history, tools, message })
    │     → full response, no streaming
@@ -385,9 +385,9 @@ Context:
 
 | Tier   | Messages/min | Max iterations | Write tools |
 | ------ | ------------ | -------------- | ----------- |
-| GUEST  | 10           | 2              | No          |
-| MEMBER | 30           | 3              | Yes         |
-| ADMIN  | 100          | 4              | Yes         |
+| GUEST  | 10           | 3              | No          |
+| MEMBER | 30           | 7              | Yes         |
+| ADMIN  | 100          | 10             | Yes         |
 
 Implementation: Redis INCR + EXPIRE. Tier read from JWT at handshake, stored in `userId → { socketId, tier }` map.
 
@@ -403,8 +403,8 @@ Out-of-scope:   no extra call (marker check on the main reply)
 ### Timeouts & Retries
 
 ```
-BullMQ job timeout:   60s
-BullMQ attempts:      3 (exponential backoff: 2s base)
+Bull job timeout:   60s
+Bull attempts:      3 (exponential backoff: 2s base)
 Per-tool timeout:     5s (Promise.race)
 Confirm dialog:       30s (subscribeOnce, then treat as rejected)
 Cancel flag TTL:      5 min (Redis EX 300)
@@ -416,11 +416,11 @@ Cancel flag TTL:      5 min (Redis EX 300)
 
 | Failure                   | Behavior                                                            |
 | ------------------------- | ------------------------------------------------------------------- |
-| AI provider timeout (60s) | BullMQ retry (max 3x) → DLQ → Sentry alert                          |
+| AI provider timeout (60s) | Bull retry (max 3x) → DLQ → Sentry alert                            |
 | OUT_OF_SCOPE marker reply | Save + publish fixed message in the user's locale, no extra AI call |
 | Tool execution error      | Return error string to AI, AI continues with partial data           |
 | Tool timeout (5s)         | Return `"Tool timed out"` to AI, no crash                           |
-| Worker crash              | BullMQ auto-retry on next available worker                          |
+| Worker crash              | Bull auto-retry on next available worker                            |
 | Confirm timeout (30s)     | Treat as rejected, AI continues without write action                |
 | DLQ job                   | Sentry alert with full job context for debugging                    |
 | Max iterations exhausted  | Save fallback assistant message, Sentry alert                       |
@@ -450,7 +450,7 @@ Sentry alerts: job fails after 3 retries, agentic loop hits max iterations, tool
 1. DB migration: ChatMessage (userId, no ChatSession)
 2. RedisPubSubService in SharedModule (two ioredis clients)
 3. ChatModule: service, gateway, REST controller
-4. BullMQ queue: ai-chat
+4. Bull queue: ai-chat
 5. Gateway: subscribe to done/error/event on connect, unsubscribe on disconnect
 6. Basic send_message → @MaxLength(300) → queue → ChatProcessor → emit ai_done (stub response)
 ```

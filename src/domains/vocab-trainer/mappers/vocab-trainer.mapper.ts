@@ -1,3 +1,4 @@
+import type { TranslationAudioExamPayload } from '../utils/translation-audio-exam.util';
 import type { TrainerQueueState } from '@/domains/ai/dto/active-vocab-trainer-job.dto';
 import { PaginationDto } from '@/shared/dto';
 import { Prisma, QuestionType, TrainerMode, TrainerStatus, VocabTrainer } from '@prisma/client';
@@ -87,8 +88,16 @@ export class VocabTrainerMapper {
         };
     }
 
-    public toResponse(trainer: VocabTrainerEntity): VocabTrainerDto {
-        return new VocabTrainerDto(trainer);
+    /** `exam` is set only by a translation-audio exam GET: its source words, dialogue marks and languages. */
+    public toResponse(trainer: VocabTrainerEntity, exam?: TranslationAudioExamPayload): VocabTrainerDto {
+        const dto = new VocabTrainerDto(trainer);
+        if (exam) {
+            dto.sourceWords = exam.sourceWords;
+            dto.dialogueMarks = exam.dialogueMarks;
+            dto.sourceLanguageCode = exam.sourceLanguageCode;
+            dto.targetLanguageCode = exam.targetLanguageCode;
+        }
+        return dto;
     }
 
     /** `queueStates` maps a trainer id to the state of its active AI job. A trainer missing from it has no active job. */

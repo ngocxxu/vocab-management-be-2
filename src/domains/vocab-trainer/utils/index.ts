@@ -7,3 +7,4 @@ export * from './attempt-snapshot.util';
 export * from './fill-in-blank-evaluation.util';
 export * from './saved-questions.util';
 export * from './word-lock.util';
+export * from './translation-audio-exam.util';
