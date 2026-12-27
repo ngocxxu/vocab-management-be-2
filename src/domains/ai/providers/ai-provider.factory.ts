@@ -7,7 +7,6 @@ import { IAiProvider } from './ai-provider.interface';
 import { CloudflareProvider } from './cloudflare.provider';
 import { GeminiProvider } from './gemini.provider';
 import { GroqProvider } from './groq.provider';
-import { OmniRouteProvider } from './omniroute.provider';
 import { OpenRouterProvider } from './openrouter.provider';
 
 /** `legacy`: the kind's own key (ai.chat.provider or ai.audio.provider) chose it. `default`: ai.provider chose it, or the fallback did. */
@@ -95,10 +94,6 @@ export class AiProviderFactory {
             case 'groq':
                 this.validateApiKey('GROQ_API_KEY');
                 return new GroqProvider(this.configService, this.logger);
-
-            case 'omniroute':
-                this.validateApiKey('OMNIROUTE_API_KEY');
-                return new OmniRouteProvider(this.configService, this.logger);
 
             case 'cloudflare':
                 this.validateApiKey('CLOUDFLARE_AI_API_KEY');

@@ -1,5 +1,5 @@
 /** Every provider an AI call can be routed to. The provider factory and the config validation both read this list. */
-export const AI_PROVIDER_VALUES = ['gemini', 'openrouter', 'groq', 'omniroute', 'cloudflare'] as const;
+export const AI_PROVIDER_VALUES = ['gemini', 'openrouter', 'groq', 'cloudflare'] as const;
 
 export type AiProviderType = (typeof AI_PROVIDER_VALUES)[number];
 
