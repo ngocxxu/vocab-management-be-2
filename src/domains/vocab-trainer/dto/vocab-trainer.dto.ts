@@ -14,6 +14,20 @@ import { MultipleChoiceQuestionDto } from './multiple-choice-question.dto';
 import { VocabTrainerResultDto } from './vocab-trainer-result.dto';
 import { VocabTrainerWordDto } from './vocab-trainer-word.dto';
 
+export class DialogueMarkDto {
+    @ApiProperty({ description: 'Index of the dialogue line in questionAnswers, starting at 0' })
+    public turnIndex: number;
+
+    @ApiProperty({ description: 'Start offset of the phrase in that line (UTF-16 index)' })
+    public start: number;
+
+    @ApiProperty({ description: 'End offset of the phrase in that line (exclusive)' })
+    public end: number;
+
+    @ApiProperty({ description: 'The matched target phrase, as written in the line' })
+    public word: string;
+}
+
 /**
  * True when the saved questions are the ones the exam opens with: some exist and they are not stale (see isExamStale).
  * Same rule as GET exam, which regenerates stale questions. The list uses it to show Start exam, not Create test.
@@ -146,6 +160,20 @@ export class VocabTrainerDto {
         required: false,
     })
     public questionAnswers?: (MultipleChoiceQuestionDto | FlipCardQuestionDto | FillInBlankQuestionDto | { speaker: string; text: string })[];
+
+    @ApiProperty({
+        description: 'English (source) words of a translation-audio exam, in trainer order. Set on the exam GET only.',
+        type: [String],
+        required: false,
+    })
+    public sourceWords?: string[];
+
+    @ApiProperty({
+        description: 'Target phrases found in each dialogue line of a translation-audio exam. Set on the exam GET only.',
+        type: [DialogueMarkDto],
+        required: false,
+    })
+    public dialogueMarks?: DialogueMarkDto[];
 
     @ApiProperty({
         description: 'Job ID for async question generation (only present when questions are being generated)',

@@ -45,6 +45,7 @@ import { maxVocabsPerTrainer, splitVocabIdsIntoTrainers } from '../utils/classic
 import { assertTrainerUpdateAllowed, assertValidTrainerCreate } from '../utils/fsrs-trainer-rules';
 import { assertReminderSettings } from '../utils/pass-rules.util';
 import { isExamStale } from '../utils/saved-questions.util';
+import { buildTranslationAudioExam } from '../utils/translation-audio-exam.util';
 import { isWordsLocked } from '../utils/word-lock.util';
 import { FsrsDefaultsService } from './fsrs-defaults.service';
 import { VocabTrainerAttemptService } from './vocab-trainer-attempt.service';
@@ -323,6 +324,13 @@ export class VocabTrainerService {
         const trainerDto = this.vocabTrainerMapper.toResponse(trainer);
         if ((trainer as VocabTrainer & { jobId?: string }).jobId) {
             trainerDto.jobId = (trainer as VocabTrainer & { jobId?: string }).jobId;
+        }
+        if (trainer.questionType === QuestionType.TRANSLATION_AUDIO) {
+            // Read-only extras for the exam screen. questionAnswers itself stays { speaker, text }.
+            const vocabs = (trainer as VocabTrainer & { vocabAssignments: Array<{ vocab: VocabWithTextTargets }> }).vocabAssignments.map((a) => a.vocab);
+            const exam = buildTranslationAudioExam(vocabs, (trainer.questionAnswers ?? []) as unknown as Array<{ text: string }>);
+            trainerDto.sourceWords = exam.sourceWords;
+            trainerDto.dialogueMarks = exam.dialogueMarks;
         }
         return trainerDto;
     }
