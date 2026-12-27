@@ -966,6 +966,6 @@ export class VocabTrainerService {
             return undefined;
         }
         const vocabs = (trainer as VocabTrainer & { vocabAssignments: Array<{ vocab: VocabWithTextTargets }> }).vocabAssignments.map((a) => a.vocab);
-        return buildTranslationAudioExam(vocabs, trainer.questionAnswers, vocabs[0]?.targetLanguageCode);
+        return buildTranslationAudioExam(vocabs, trainer.questionAnswers);
     }
 }

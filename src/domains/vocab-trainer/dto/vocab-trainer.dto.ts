@@ -176,6 +176,22 @@ export class VocabTrainerDto {
     public dialogueMarks?: DialogueMarkDto[];
 
     @ApiProperty({
+        description: 'Language code of the answers in a translation-audio exam (the learner answers in this language). Set on the exam GET only.',
+        type: String,
+        nullable: true,
+        required: false,
+    })
+    public sourceLanguageCode?: string | null;
+
+    @ApiProperty({
+        description: 'Language code of the dialogue in a translation-audio exam (the learner translates from this language). Set on the exam GET only.',
+        type: String,
+        nullable: true,
+        required: false,
+    })
+    public targetLanguageCode?: string | null;
+
+    @ApiProperty({
         description: 'Job ID for async question generation (only present when questions are being generated)',
         required: false,
     })

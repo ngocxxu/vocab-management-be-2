@@ -88,12 +88,14 @@ export class VocabTrainerMapper {
         };
     }
 
-    /** `exam` is set only by a translation-audio exam GET: its source words and dialogue marks. */
+    /** `exam` is set only by a translation-audio exam GET: its source words, dialogue marks and languages. */
     public toResponse(trainer: VocabTrainerEntity, exam?: TranslationAudioExamPayload): VocabTrainerDto {
         const dto = new VocabTrainerDto(trainer);
         if (exam) {
             dto.sourceWords = exam.sourceWords;
             dto.dialogueMarks = exam.dialogueMarks;
+            dto.sourceLanguageCode = exam.sourceLanguageCode;
+            dto.targetLanguageCode = exam.targetLanguageCode;
         }
         return dto;
     }

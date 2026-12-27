@@ -11,11 +11,16 @@ export interface DialogueMark {
 export interface TranslationAudioExamPayload {
     sourceWords: string[];
     dialogueMarks: DialogueMark[];
+    /** Language of the answers (the learner's answer language). Null when the trainer has no vocabs. */
+    sourceLanguageCode: string | null;
+    /** Language of the dialogue (the language the learner translates from). Null when the trainer has no vocabs. */
+    targetLanguageCode: string | null;
 }
 
 /** The parts of an assigned vocab that the exam needs. */
 export type ExamVocab = {
     textSource: string;
+    sourceLanguageCode: string;
     targetLanguageCode: string;
     textTargets?: Array<Pick<VocabWithTextTargets['textTargets'][number], 'textTarget'>>;
 };
@@ -72,16 +77,22 @@ export function collectSourceWords(vocabs: Array<Pick<ExamVocab, 'textSource'>>)
 }
 
 /** True when the target language separates words with spaces, so whole-word marks are meaningful. */
-export function supportsDialogueMarks(targetLanguageCode: string | undefined): boolean {
+export function supportsDialogueMarks(targetLanguageCode: string | null | undefined): boolean {
     const primary = (targetLanguageCode ?? '').toLowerCase().split('-')[0];
     return !UNSPACED_LANGUAGES.has(primary);
 }
 
-/** Everything the translation-audio exam needs besides the dialogue itself. */
-export function buildTranslationAudioExam(vocabs: ExamVocab[], lines: unknown[], targetLanguageCode?: string): TranslationAudioExamPayload {
+/**
+ * Everything the translation-audio exam needs besides the dialogue itself.
+ * The dialogue is generated with the first vocab's languages, so the languages reported here are the first vocab's too.
+ */
+export function buildTranslationAudioExam(vocabs: ExamVocab[], lines: unknown[]): TranslationAudioExamPayload {
     const targetWords = vocabs.flatMap((vocab) => (vocab.textTargets ?? []).map((target) => target.textTarget));
+    const targetLanguageCode = vocabs[0]?.targetLanguageCode ?? null;
     return {
         sourceWords: collectSourceWords(vocabs),
         dialogueMarks: supportsDialogueMarks(targetLanguageCode) ? findDialogueMarks(lines, targetWords) : [],
+        sourceLanguageCode: vocabs[0]?.sourceLanguageCode ?? null,
+        targetLanguageCode,
     };
 }

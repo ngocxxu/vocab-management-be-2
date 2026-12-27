@@ -123,38 +123,48 @@ describe('buildTranslationAudioExam', () => {
     test('combines source words with marks for every target phrase of every assigned vocab', () => {
         // Arrange
         const vocabs: ExamVocab[] = [
-            { textSource: 'avoid', targetLanguageCode: 'vi', textTargets: [{ textTarget: 'tránh mặt' }] },
-            { textSource: 'obvious', targetLanguageCode: 'vi', textTargets: [{ textTarget: 'hiển nhiên' }] },
+            { textSource: 'avoid', sourceLanguageCode: 'en', targetLanguageCode: 'vi', textTargets: [{ textTarget: 'tránh mặt' }] },
+            { textSource: 'obvious', sourceLanguageCode: 'en', targetLanguageCode: 'vi', textTargets: [{ textTarget: 'hiển nhiên' }] },
         ];
         const lines = [line('Muốn tránh mặt thì hiển nhiên rồi.')];
 
         // Act
-        const exam = buildTranslationAudioExam(vocabs, lines, 'vi');
+        const exam = buildTranslationAudioExam(vocabs, lines);
 
         // Assert
         expect(exam.sourceWords).toEqual(['avoid', 'obvious']);
+        expect(exam.sourceLanguageCode).toBe('en');
+        expect(exam.targetLanguageCode).toBe('vi');
         expect(exam.dialogueMarks.map((m) => m.word)).toEqual(['tránh mặt', 'hiển nhiên']);
     });
 
     test('returns no marks for an unspaced target language but keeps the source words', () => {
         // Arrange
-        const vocabs: ExamVocab[] = [{ textSource: 'hello', targetLanguageCode: 'zh', textTargets: [{ textTarget: '你好' }] }];
+        const vocabs: ExamVocab[] = [{ textSource: 'hello', sourceLanguageCode: 'en', targetLanguageCode: 'zh', textTargets: [{ textTarget: '你好' }] }];
 
         // Act
-        const exam = buildTranslationAudioExam(vocabs, [line('你好，朋友。')], 'zh');
+        const exam = buildTranslationAudioExam(vocabs, [line('你好，朋友。')]);
 
         // Assert
-        expect(exam).toEqual({ sourceWords: ['hello'], dialogueMarks: [] });
+        expect(exam).toEqual({ sourceWords: ['hello'], dialogueMarks: [], sourceLanguageCode: 'en', targetLanguageCode: 'zh' });
     });
 
     test('does not fail when a vocab has no target phrases', () => {
         // Arrange
-        const vocabs: ExamVocab[] = [{ textSource: 'avoid', targetLanguageCode: 'vi' }];
+        const vocabs: ExamVocab[] = [{ textSource: 'avoid', sourceLanguageCode: 'en', targetLanguageCode: 'vi' }];
 
         // Act
-        const exam = buildTranslationAudioExam(vocabs, [line('Xin chào')], 'vi');
+        const exam = buildTranslationAudioExam(vocabs, [line('Xin chào')]);
 
         // Assert
-        expect(exam).toEqual({ sourceWords: ['avoid'], dialogueMarks: [] });
+        expect(exam).toEqual({ sourceWords: ['avoid'], dialogueMarks: [], sourceLanguageCode: 'en', targetLanguageCode: 'vi' });
+    });
+
+    test('reports no languages when the trainer has no vocabs', () => {
+        // Arrange + Act
+        const exam = buildTranslationAudioExam([], [line('Xin chào')]);
+
+        // Assert
+        expect(exam).toEqual({ sourceWords: [], dialogueMarks: [], sourceLanguageCode: null, targetLanguageCode: null });
     });
 });

@@ -143,7 +143,7 @@ GET /vocab-trainers/:id/exam
     → Build questions from vocab textSource/textTarget directly (no AI queue)
 → If TRANSLATION_AUDIO:
     → Build dialogue via AiService.generateDialogueForVocabs(), same stale rule as above (isExamStale)
-    → returns trainer with dialogue, plus sourceWords (unique English textSource, in assignment order) and dialogueMarks (turnIndex, start, end, word; UTF-16 offsets into the line, end exclusive) from buildTranslationAudioExam (utils/translation-audio-exam.util.ts). Only this GET sets them; findOne does not load vocabs.
+    → returns trainer with dialogue, plus sourceWords (unique English textSource, in assignment order), and dialogueMarks (turnIndex, start, end, word; UTF-16 offsets into the line, end exclusive), and sourceLanguageCode (answer language) and targetLanguageCode (dialogue language), all from buildTranslationAudioExam (utils/translation-audio-exam.util.ts). The languages come from the first vocab, as in the dialogue prompt. Only this GET sets them; findOne does not load vocabs.
 
 List "Start Exam" button: shown when questions exist and are not stale (canOpenSavedQuestions → hasUsableQuestions).
 Helper: src/domains/vocab-trainer/utils/saved-questions.util.ts. It does not change lastExamSubmittedAt, which grading uses to stop double counts.

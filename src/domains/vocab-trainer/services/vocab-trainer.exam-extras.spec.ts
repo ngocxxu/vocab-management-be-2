@@ -48,6 +48,8 @@ describe('VocabTrainerService.findOneAndExam returns translation-audio extras on
 
         // Assert
         expect(result.sourceWords).toEqual(['avoid']);
+        expect(result.sourceLanguageCode).toBe('en');
+        expect(result.targetLanguageCode).toBe('vi');
         expect(result.dialogueMarks).toHaveLength(1);
         expect(result.dialogueMarks?.[0]).toMatchObject({ turnIndex: 0, word: 'tránh mặt' });
     });
