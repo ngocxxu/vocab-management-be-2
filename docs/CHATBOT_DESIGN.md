@@ -37,7 +37,7 @@ Redis Pub/Sub ──► ChatGateway ──► Client
   chat:{userId}:event    → ai_tool_used | ai_confirm_required
 ```
 
-**Why no streaming:** API-key-based providers (OmniRoute, OpenRouter, Gemini, Groq) work well as request/response. Streaming adds complexity (chunked delivery, reconnect logic, partial renders) with no real benefit for typical short AI responses.
+**Why no streaming:** API-key-based providers (OpenRouter, Gemini, Groq) work well as request/response. Streaming adds complexity (chunked delivery, reconnect logic, partial renders) with no real benefit for typical short AI responses.
 
 **Why Bull:** rate-limit AI API, auto-retry, priority queue per tier.
 
@@ -118,8 +118,8 @@ Client flow: send message → show loading spinner → receive `ai_done { conten
 
 3. Resolve AI provider:
    └── AiProviderFactory.getProvider(userId)   ← resolved FIRST, reused for the agentic loop
-       Reads ai.provider config → gemini | openrouter | groq | omniroute
-       Default: omniroute
+       Reads ai.provider config → gemini | openrouter | groq
+       Default: gemini
 
 4. Build system prompt:
    ├── Fetch user context from DB: name, tier, active folder, active language
@@ -294,7 +294,7 @@ interface McpToolDeclaration {
 }
 ```
 
-Each provider (`GeminiProvider`, `OmniRouteProvider`, etc.) implements `chat()` using its own SDK. `ChatProcessor` stays provider-agnostic.
+Each provider (`GeminiProvider`, `GroqProvider`, etc.) implements `chat()` using its own SDK. `ChatProcessor` stays provider-agnostic.
 
 ---
 

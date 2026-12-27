@@ -3,7 +3,6 @@ import type { LoggerService } from '@/shared/services/logger.service';
 import axios from 'axios';
 import { GeminiProvider } from './gemini.provider';
 import { GroqProvider } from './groq.provider';
-import { OmniRouteProvider } from './omniroute.provider';
 import { OpenRouterProvider } from './openrouter.provider';
 
 jest.mock('axios');
@@ -22,7 +21,6 @@ describe('JSON mode request bodies', () => {
     beforeEach(() => {
         jest.clearAllMocks();
         process.env.GROQ_API_KEY = 'test-key';
-        process.env.OMNIROUTE_API_KEY = 'test-key';
         process.env.OPENROUTER_API_KEY = 'test-key';
         process.env.GEMINI_API_KEY = 'test-key';
         postMock.mockResolvedValue({ data: { choices: [{ message: { content: '{"items":[]}' } }] } });
@@ -40,24 +38,6 @@ describe('JSON mode request bodies', () => {
         it('sends no response_format when json is not set', async () => {
             // Act
             await new GroqProvider(configService, logger).generateContent('prompt', 'user-1');
-
-            // Assert
-            expect(lastRequestBody()).not.toHaveProperty('response_format');
-        });
-    });
-
-    describe('OmniRoute', () => {
-        it('asks for a JSON object when json is set', async () => {
-            // Act
-            await new OmniRouteProvider(configService, logger).generateContent('prompt', 'user-1', { json: true });
-
-            // Assert
-            expect(lastRequestBody()).toMatchObject({ response_format: { type: 'json_object' } });
-        });
-
-        it('sends no response_format when json is not set', async () => {
-            // Act
-            await new OmniRouteProvider(configService, logger).generateContent('prompt', 'user-1');
 
             // Assert
             expect(lastRequestBody()).not.toHaveProperty('response_format');

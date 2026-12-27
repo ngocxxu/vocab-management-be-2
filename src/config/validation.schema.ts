@@ -36,7 +36,6 @@ export const validationSchema = Joi.object({
     OPENROUTER_API_KEY: Joi.string().allow(''),
     GEMINI_API_KEY: Joi.string().allow(''),
     GROQ_API_KEY: Joi.string().allow(''),
-    OMNIROUTE_API_KEY: Joi.string().allow(''),
     CLOUDFLARE_AI_API_KEY: Joi.string().allow(''),
     CLOUDFLARE_ACCOUNT_ID: Joi.string().allow(''),
 

@@ -20,7 +20,6 @@ import { CloudflareProvider } from './providers/cloudflare.provider';
 import { EmbeddingProvider } from './providers/embedding.provider';
 import { GeminiProvider } from './providers/gemini.provider';
 import { GroqProvider } from './providers/groq.provider';
-import { OmniRouteProvider } from './providers/omniroute.provider';
 import { OpenRouterProvider } from './providers/openrouter.provider';
 import { AiModelCatalogRepository } from './repositories';
 import { AiAudioService } from './services/ai-audio.service';
@@ -59,7 +58,6 @@ import { VocabTrainerJobLockService } from './services/vocab-trainer-job-lock.se
         GeminiProvider,
         OpenRouterProvider,
         GroqProvider,
-        OmniRouteProvider,
         CloudflareProvider,
         EmbeddingProvider,
         { provide: EMBEDDING_MODEL_REGISTRY, useValue: EMBEDDING_MODELS },
