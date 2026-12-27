@@ -1,4 +1,4 @@
-import { buildTranslationAudioExam, collectSourceWords, findDialogueMarks } from './translation-audio-exam.util';
+import { buildTranslationAudioExam, collectSourceWords, ExamVocab, findDialogueMarks, supportsDialogueMarks } from './translation-audio-exam.util';
 
 const line = (text: string) => ({ text });
 
@@ -43,6 +43,35 @@ describe('findDialogueMarks', () => {
         expect(findDialogueMarks(lines, ['ấy'])).toEqual([]);
     });
 
+    test('does not match a digit inside a longer number', () => {
+        // Arrange + Act + Assert: "2" is not part of "2026"
+        expect(findDialogueMarks([line('Năm 2026 rồi.')], ['2'])).toEqual([]);
+    });
+
+    test('does not match a numeric phrase inside a longer number', () => {
+        // Arrange + Act + Assert: "2 giờ" must not match inside "12 giờ"
+        expect(findDialogueMarks([line('Lúc 12 giờ rồi.')], ['2 giờ'])).toEqual([]);
+    });
+
+    test('matches a numeric phrase as a whole', () => {
+        // Arrange + Act
+        const marks = findDialogueMarks([line('Lúc 2 giờ nhé.')], ['2 giờ']);
+
+        // Assert
+        expect(marks).toEqual([{ turnIndex: 0, start: 4, end: 9, word: '2 giờ' }]);
+    });
+
+    test('skips lines without a string text but keeps the array position as turnIndex', () => {
+        // Arrange: a stored dialogue can be malformed JSON
+        const lines: unknown[] = [{ speaker: 'A' }, null, { text: 42 }, line('Tránh mặt nhé')];
+
+        // Act
+        const marks = findDialogueMarks(lines, ['tránh mặt']);
+
+        // Assert
+        expect(marks).toEqual([{ turnIndex: 3, start: 0, end: 9, word: 'Tránh mặt' }]);
+    });
+
     test('reports the line index as turnIndex across lines', () => {
         // Arrange
         const lines = [line('Anh nhắn tin đi.'), line('Tôi nhắn tin rồi, nhắn tin nữa.')];
@@ -70,6 +99,16 @@ describe('findDialogueMarks', () => {
     });
 });
 
+describe('supportsDialogueMarks', () => {
+    test.each(['zh', 'zh-TW', 'ja', 'th'])('is false for the unspaced language %s', (code) => {
+        expect(supportsDialogueMarks(code)).toBe(false);
+    });
+
+    test.each(['vi', 'en', 'ko'])('is true for the spaced language %s', (code) => {
+        expect(supportsDialogueMarks(code)).toBe(true);
+    });
+});
+
 describe('collectSourceWords', () => {
     test('returns unique English words in assignment order', () => {
         // Arrange
@@ -83,17 +122,39 @@ describe('collectSourceWords', () => {
 describe('buildTranslationAudioExam', () => {
     test('combines source words with marks for every target phrase of every assigned vocab', () => {
         // Arrange
-        const vocabs = [
-            { textSource: 'avoid', textTargets: [{ textTarget: 'tránh mặt' }] },
-            { textSource: 'obvious', textTargets: [{ textTarget: 'hiển nhiên' }] },
-        ] as never[];
+        const vocabs: ExamVocab[] = [
+            { textSource: 'avoid', targetLanguageCode: 'vi', textTargets: [{ textTarget: 'tránh mặt' }] },
+            { textSource: 'obvious', targetLanguageCode: 'vi', textTargets: [{ textTarget: 'hiển nhiên' }] },
+        ];
         const lines = [line('Muốn tránh mặt thì hiển nhiên rồi.')];
 
         // Act
-        const exam = buildTranslationAudioExam(vocabs, lines);
+        const exam = buildTranslationAudioExam(vocabs, lines, 'vi');
 
         // Assert
         expect(exam.sourceWords).toEqual(['avoid', 'obvious']);
         expect(exam.dialogueMarks.map((m) => m.word)).toEqual(['tránh mặt', 'hiển nhiên']);
+    });
+
+    test('returns no marks for an unspaced target language but keeps the source words', () => {
+        // Arrange
+        const vocabs: ExamVocab[] = [{ textSource: 'hello', targetLanguageCode: 'zh', textTargets: [{ textTarget: '你好' }] }];
+
+        // Act
+        const exam = buildTranslationAudioExam(vocabs, [line('你好，朋友。')], 'zh');
+
+        // Assert
+        expect(exam).toEqual({ sourceWords: ['hello'], dialogueMarks: [] });
+    });
+
+    test('does not fail when a vocab has no target phrases', () => {
+        // Arrange
+        const vocabs: ExamVocab[] = [{ textSource: 'avoid', targetLanguageCode: 'vi' }];
+
+        // Act
+        const exam = buildTranslationAudioExam(vocabs, [line('Xin chào')], 'vi');
+
+        // Assert
+        expect(exam).toEqual({ sourceWords: ['avoid'], dialogueMarks: [] });
     });
 });
