@@ -17,7 +17,7 @@ export const GRADING_STATUS = {
 export type GradingStatus = (typeof GRADING_STATUS)[keyof typeof GRADING_STATUS];
 
 /** The submit fields the trainer DTO shows. The trainer queries read only these, never the answers snapshot. */
-export type AttemptSummary = Pick<VocabTrainerAttempt, 'submittedAt' | 'gradingStatus' | 'regradeCount'>;
+export type AttemptSummary = Pick<VocabTrainerAttempt, 'submittedAt' | 'gradingStatus' | 'regradeCount' | 'resultSeenAt'>;
 
 /** Puts a recorded submit back as it was (or removes it). Run only when the job could not be queued. */
 export type AttemptUndo = () => Promise<void>;

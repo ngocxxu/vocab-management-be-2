@@ -118,6 +118,11 @@ export class VocabTrainerDto {
     @ApiProperty({ description: `How many regrades the latest submit has used (0 to ${REGRADE_LIMIT})` })
     public regradeCount: number;
 
+    @ApiProperty({
+        description: 'True once the learner has opened the graded result of the latest AI-graded submit. False when not yet seen, or when there is no submit',
+    })
+    public isResultSeen: boolean;
+
     @ApiPropertyOptional({
         nullable: true,
         type: Object,
@@ -241,6 +246,7 @@ export class VocabTrainerDto {
         this.wordsLocked = isWordsLocked(entity);
         this.gradingStatus = (entity.attempt?.gradingStatus as GradingStatus | undefined) ?? null;
         this.regradeCount = entity.attempt?.regradeCount ?? 0;
+        this.isResultSeen = Boolean(entity.attempt?.resultSeenAt);
         this.hasUsableQuestions = canOpenSavedQuestions(entity);
 
         if (isTranslationAudio) {

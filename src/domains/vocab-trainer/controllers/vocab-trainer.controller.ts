@@ -6,7 +6,7 @@ import { Roles } from '@/shared/decorators';
 import { CurrentUser } from '@/shared/decorators/user.decorator';
 import { PaginationDto } from '@/shared/dto/pagination.dto';
 import type { AppLocale } from '@/shared/utils/locale.util';
-import { Body, Controller, Delete, Get, HttpStatus, Param, Post, Put, UseGuards, Query, BadRequestException, Patch, UsePipes } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Put, UseGuards, Query, BadRequestException, Patch, UsePipes } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { QuestionType, User, UserRole } from '@prisma/client';
@@ -140,6 +140,17 @@ export class VocabTrainerController {
     @ApiResponse({ status: HttpStatus.CONFLICT, description: 'The grading did not fail, no regrade is left, or another AI job is running' })
     public async regradeExam(@Param('id') id: string, @CurrentUser() user: User): Promise<VocabTrainerDto> {
         return this.vocabTrainerRegradeService.regrade(id, user);
+    }
+
+    @Post(':id/exam/result-seen')
+    @HttpCode(HttpStatus.NO_CONTENT)
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
+    @ApiOperation({ summary: 'Mark the graded result of the latest AI-graded submit as seen by the learner. Once: later calls change nothing' })
+    @ApiResponse({ status: HttpStatus.NO_CONTENT, description: 'Marked, or it was already marked' })
+    @ApiResponse({ status: HttpStatus.NOT_FOUND, description: 'Vocab trainer not found' })
+    public async markExamResultSeen(@Param('id') id: string, @CurrentUser() user: User): Promise<void> {
+        await this.vocabTrainerService.markExamResultSeen(id, user.id);
     }
 
     @Post()

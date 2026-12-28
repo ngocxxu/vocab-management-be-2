@@ -196,7 +196,8 @@ export class VocabTrainerService {
                 // Add jobId to trainer object for response
                 (trainer as VocabTrainer & { jobId?: string }).jobId = jobId;
             }
-        } else if (trainer.questionType === QuestionType.FILL_IN_THE_BLANK) {
+        } else if (trainer.questionType === QuestionType.FILL_IN_THE_BLANK && (!trainer.questionAnswers?.length || isExamStale(trainer))) {
+            // The saved set is the answer key the submit checks against (#17). Build it when none is saved or it is stale. A fresh set is kept.
             const fillInBlankQuestions: Array<{
                 correctAnswer: string;
                 type: 'textSource' | 'textTarget';
@@ -236,8 +237,12 @@ export class VocabTrainerService {
                 }
             });
 
+            // Saved before the learner answers, so the submit grades against the questions the learner saw.
+            const questionsGeneratedAt = new Date();
+            await this.vocabTrainerRepository.updateVocabTrainerFields(trainer.id, { questionAnswers: fillInBlankQuestions, questionsGeneratedAt });
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
             trainer.questionAnswers = JSON.parse(JSON.stringify(fillInBlankQuestions));
+            trainer.questionsGeneratedAt = questionsGeneratedAt;
         } else if (trainer.questionType === QuestionType.FLIP_CARD) {
             const flipCardQuestions: FlipCardQuestion[] = [];
 
@@ -351,6 +356,16 @@ export class VocabTrainerService {
         }
 
         return new ExamJobCancelDto({ outcome: result.outcome });
+    }
+
+    /** The learner opened the graded result. Stamps the latest submit once. A trainer with no graded submit stamps nothing. */
+    public async markExamResultSeen(id: string, userId: string): Promise<void> {
+        const trainer = await this.vocabTrainerRepository.findById(id, userId);
+        if (!trainer) {
+            throw new VocabTrainerNotFoundException(id);
+        }
+
+        await this.vocabTrainerRepository.markAttemptResultSeen(id, userId);
     }
 
     public async submitFillInBlank(id: string, input: SubmitFillInBlankInput, user: User, locale?: AppLocale): Promise<VocabTrainerDto> {
