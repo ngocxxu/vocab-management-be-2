@@ -3,7 +3,7 @@ import type { Auth0ManagementService } from '@/domains/identity/auth0-management
 import type { ConfigService } from '@nestjs/config';
 import { User, UserRole } from '@prisma/client';
 import { UserInput } from '../dto';
-import { UserBadRequestException } from '../exceptions';
+import { UserBadRequestException, UserNotFoundInDatabaseException } from '../exceptions';
 import { UserService } from './user.service';
 
 const ISSUER = 'https://t.auth0.com/';
@@ -80,5 +80,24 @@ describe('UserService.update', () => {
         const [, data] = userRepository.update.mock.calls[0] as [string, Record<string, unknown>];
         expect(data).not.toHaveProperty('isActive');
         expect(data).not.toHaveProperty('apiKeys');
+    });
+});
+
+describe('UserService.updateLocale', () => {
+    it('saves the chosen locale on the signed-in user', async () => {
+        const { service, userRepository } = setup();
+
+        const result = await service.updateLocale('u-1', 'vi');
+
+        expect(userRepository.update).toHaveBeenCalledWith('u-1', { locale: 'vi' });
+        expect(result.locale).toBe('vi');
+    });
+
+    it('throws when the user is not in the database', async () => {
+        const { service, userRepository } = setup();
+        userRepository.findById.mockResolvedValueOnce(null);
+
+        await expect(service.updateLocale('missing', 'en')).rejects.toThrow(UserNotFoundInDatabaseException);
+        expect(userRepository.update).not.toHaveBeenCalled();
     });
 });

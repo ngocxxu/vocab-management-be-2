@@ -65,6 +65,9 @@ export class UserDto {
     @IsBoolean()
     public readonly mcpAccess: boolean;
 
+    @ApiProperty({ description: 'UI language the user saved (en or vi), null until they pick one', example: 'vi', nullable: true })
+    public readonly locale: string | null;
+
     public constructor(entity: User, hasPassword = false) {
         this.id = entity.id;
         this.email = entity.email;
@@ -77,6 +80,7 @@ export class UserDto {
         this.role = entity.role;
         this.isActive = entity.isActive;
         this.mcpAccess = entity.mcpAccess;
+        this.locale = entity.locale ?? null;
         this.hasPassword = hasPassword;
     }
 }

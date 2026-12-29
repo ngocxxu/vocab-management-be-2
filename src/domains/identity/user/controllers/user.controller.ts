@@ -1,11 +1,11 @@
 import { IResponse, LoggerService, RestrictedGuard, RolesGuard } from '@/shared';
 import { CurrentUser, Roles } from '@/shared/decorators';
-import { Body, Controller, Delete, Get, HttpStatus, Param, Post, Put, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Put, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 
 import { User, UserRole } from '@prisma/client';
 
-import { UserDto, UserInput } from '../dto';
+import { UserDto, UserInput, UserLocaleInput } from '../dto';
 import { UserPipe } from '../pipes';
 import { UserService } from '../services';
 
@@ -71,5 +71,15 @@ export class UserController {
         this.logger.info(`User deleted own account with ID ${user.id}`);
 
         return deletedUser;
+    }
+
+    @Patch('me/locale')
+    @UseGuards(RolesGuard)
+    @Roles([UserRole.ADMIN, UserRole.MEMBER, UserRole.GUEST])
+    @ApiOperation({ summary: 'Save the UI language for the signed-in user' })
+    @ApiResponse({ status: HttpStatus.OK, type: UserDto })
+    @ApiResponse({ status: HttpStatus.BAD_REQUEST, description: 'Unsupported locale' })
+    public async updateLocale(@CurrentUser() user: User, @Body() input: UserLocaleInput): Promise<UserDto> {
+        return this.userService.updateLocale(user.id, input.locale);
     }
 }

@@ -1,4 +1,5 @@
 import { IResponse } from '@/shared';
+import type { AppLocale } from '@/shared/utils/locale.util';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { User, UserRole } from '@prisma/client';
@@ -123,5 +124,16 @@ export class UserService {
         const user = await this.userRepository.update(id, { isActive: false, apiKeys: { deleteMany: {} } });
 
         return new UserDto({ ...user });
+    }
+
+    public async updateLocale(id: string, locale: AppLocale): Promise<UserDto> {
+        const existingUser = await this.userRepository.findById(id);
+        if (!existingUser) {
+            throw new UserNotFoundInDatabaseException();
+        }
+
+        const user = await this.userRepository.update(id, { locale });
+
+        return new UserDto(user);
     }
 }
