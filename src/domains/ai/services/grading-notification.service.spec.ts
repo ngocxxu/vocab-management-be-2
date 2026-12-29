@@ -11,6 +11,7 @@ interface SetupOptions {
     trainer?: { name: string } | null;
     createError?: Error;
     hideError?: Error;
+    hideReminderError?: Error;
 }
 
 function setup(options: SetupOptions = {}) {
@@ -23,6 +24,7 @@ function setup(options: SetupOptions = {}) {
     const notificationService = {
         create: options.createError ? jest.fn().mockRejectedValue(options.createError) : jest.fn().mockResolvedValue({}),
         hideAllTrainerBells: options.hideError ? jest.fn().mockRejectedValue(options.hideError) : jest.fn().mockResolvedValue(1),
+        hideReminderBells: options.hideReminderError ? jest.fn().mockRejectedValue(options.hideReminderError) : jest.fn().mockResolvedValue(1),
     };
     const gateway = { sendToUser: jest.fn() };
     const logger = { error: jest.fn(), info: jest.fn(), warn: jest.fn() };
@@ -30,6 +32,71 @@ function setup(options: SetupOptions = {}) {
 
     return { service, repository, notificationService, gateway, logger };
 }
+
+describe('GradingNotificationService.notifyRegraded', () => {
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('tells the learner the new verdict in a bell and a socket push, with the passed flag', async () => {
+        // Arrange
+        const { service, notificationService, gateway } = setup();
+        const data = { kind: 'EXAM_REGRADED', trainerId, trainerName: 'Animals', examType: 'fill-in-blank', passed: true };
+
+        // Act
+        await service.notifyRegraded({ trainerId, userId, trainerName: 'Animals', examType: 'fill-in-blank', passed: true });
+
+        // Assert
+        expect(notificationService.create).toHaveBeenCalledWith(
+            expect.objectContaining({ type: 'VOCAB_TRAINER', action: 'CREATE', priority: 'MEDIUM', isActive: true, recipientUserIds: [userId], data }),
+        );
+        expect(gateway.sendToUser).toHaveBeenCalledWith(userId, 'EXAM_REGRADED', data);
+    });
+
+    it('never throws into the regrade job when the bell fails', async () => {
+        // Arrange
+        const { service, logger } = setup({ createError: new Error('db down') });
+
+        // Act + Assert
+        await expect(service.notifyRegraded({ trainerId, userId, trainerName: 'Animals', examType: 'fill-in-blank', passed: false })).resolves.toBeUndefined();
+        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('db down'));
+    });
+
+    it('hides the reminder bells of the trainer when the regrade makes it pass, as a passing submit does', async () => {
+        // Arrange
+        const { service, notificationService } = setup();
+
+        // Act
+        await service.notifyRegraded({ trainerId, userId, trainerName: 'Animals', examType: 'fill-in-blank', passed: true });
+
+        // Assert
+        expect(notificationService.hideReminderBells).toHaveBeenCalledWith(trainerId);
+    });
+
+    it('leaves the reminder bells alone when the regrade makes the answer wrong', async () => {
+        // Arrange
+        const { service, notificationService } = setup();
+
+        // Act
+        await service.notifyRegraded({ trainerId, userId, trainerName: 'Animals', examType: 'fill-in-blank', passed: false });
+
+        // Assert
+        expect(notificationService.hideReminderBells).not.toHaveBeenCalled();
+    });
+
+    it('still tells the learner when hiding the reminder bells fails', async () => {
+        // Arrange
+        const { service, notificationService, gateway, logger } = setup({ hideReminderError: new Error('db down') });
+
+        // Act
+        await expect(service.notifyRegraded({ trainerId, userId, trainerName: 'Animals', examType: 'fill-in-blank', passed: true })).resolves.toBeUndefined();
+
+        // Assert
+        expect(notificationService.create).toHaveBeenCalledTimes(1);
+        expect(gateway.sendToUser).toHaveBeenCalledWith(userId, 'EXAM_REGRADED', expect.objectContaining({ passed: true }));
+        expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('db down'));
+    });
+});
 
 describe('GradingNotificationService.notifyGraded', () => {
     beforeEach(() => {

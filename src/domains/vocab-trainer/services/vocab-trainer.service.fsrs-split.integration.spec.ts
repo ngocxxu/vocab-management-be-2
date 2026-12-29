@@ -58,10 +58,21 @@ describeWithDb('VocabTrainerService FSRS split (real Postgres)', () => {
         const unused = {} as never;
         const defaults = new FsrsDefaultsService(new ConfigService(new ConfigRepository(prisma)));
         // Order: repository, AI, mastery, logger, FSRS repository, defaults, FSRS reminder, attempt, reminder settings.
-        service = new VocabTrainerService(new VocabTrainerRepository(prisma), unused, unused, unused, new FsrsRepository(prisma), defaults, reminders as never, unused, {
-            onTrainerRemoved: jest.fn().mockResolvedValue(undefined),
-            setRemindersEnabled: jest.fn(),
-        } as never);
+        service = new VocabTrainerService(
+            new VocabTrainerRepository(prisma),
+            unused,
+            unused,
+            unused,
+            new FsrsRepository(prisma),
+            defaults,
+            reminders as never,
+            unused,
+            {
+                onTrainerRemoved: jest.fn().mockResolvedValue(undefined),
+                setRemindersEnabled: jest.fn(),
+            } as never,
+            {} as never,
+        );
         await prisma.$connect();
     });
 

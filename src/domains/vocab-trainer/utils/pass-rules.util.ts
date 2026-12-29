@@ -59,6 +59,41 @@ export function hasReachedMaxRepeat(passes: number, maxRepeat: number): boolean 
     return passes >= maxRepeat;
 }
 
+export interface RegradePassInput {
+    /** The submit counted as an attempt. The decision is stored with the submit. */
+    counts: boolean;
+    /** The verdict before the regrade: the trainer status from the latest submit. */
+    previousPassed: boolean;
+    /** The verdict of the regrade. */
+    passed: boolean;
+    passes: number;
+    maxRepeat: number;
+}
+
+export interface RegradePassChange {
+    verdictChanged: boolean;
+    /** The Pass count after the regrade. Never below zero. */
+    passes: number;
+    /** A Pass added by the regrade would complete the trainer. Such a regrade is not applied (#67). */
+    completes: boolean;
+}
+
+/**
+ * How an admin regrade (#67) moves the Pass count. Only a submit that counted moves it, by one, when the verdict flips.
+ * A regrade does not move the fail streak or the reminders.
+ */
+export function regradePassChange(input: RegradePassInput): RegradePassChange {
+    const before = input.counts && input.previousPassed ? 1 : 0;
+    const after = input.counts && input.passed ? 1 : 0;
+    const passes = Math.max(0, input.passes + after - before);
+
+    return {
+        verdictChanged: input.previousPassed !== input.passed,
+        passes,
+        completes: after > before && hasReachedMaxRepeat(passes, input.maxRepeat),
+    };
+}
+
 /**
  * A retried AI job carries the submit time it was queued with. When the trainer already has that time, the attempt was applied.
  */

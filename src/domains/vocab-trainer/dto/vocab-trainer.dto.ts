@@ -4,6 +4,7 @@ import { FsrsDirection, TrainerMode, TrainerStatus, VocabTrainer, VocabTrainerWo
 import { JsonValue } from '@prisma/client/runtime/library';
 import { shuffleArray } from '../utils';
 import { AttemptSummary, GradingStatus, REGRADE_LIMIT } from '../utils/attempt-snapshot.util';
+import { keepsSubmittedFillInBlank } from '../utils/fill-in-blank-direction.util';
 import { isReminderPromptPending, PASS_RULES } from '../utils/pass-rules.util';
 import { isExamStale } from '../utils/saved-questions.util';
 import { isWordsLocked } from '../utils/word-lock.util';
@@ -31,9 +32,10 @@ export class DialogueMarkDto {
 /**
  * True when the saved questions are the ones the exam opens with: some exist and they are not stale (see isExamStale).
  * Same rule as GET exam, which regenerates stale questions. The list uses it to show Start exam, not Create test.
+ * A submitted fill-in-the-blank set stays usable (Keep set), so it is never made again.
  */
-const canOpenSavedQuestions = (entity: Pick<VocabTrainer, 'lastExamSubmittedAt' | 'questionsGeneratedAt'> & { questionAnswers?: JsonValue[] }): boolean =>
-    (entity.questionAnswers?.length ?? 0) > 0 && !isExamStale(entity);
+const canOpenSavedQuestions = (entity: Pick<VocabTrainer, 'questionType' | 'lastExamSubmittedAt' | 'questionsGeneratedAt'> & { questionAnswers?: JsonValue[] }): boolean =>
+    (entity.questionAnswers?.length ?? 0) > 0 && (!isExamStale(entity) || keepsSubmittedFillInBlank(entity));
 
 export class VocabTrainerDto {
     @ApiProperty({ description: 'Unique identifier for the vocab trainer' })
@@ -255,21 +257,21 @@ export class VocabTrainerDto {
                 text: string;
             }>;
         } else {
-            this.questionAnswers = shuffleArray(
-                entity.questionAnswers?.length
-                    ? entity.questionAnswers.map((q) => {
-                          if (isMultipleChoice) {
-                              return new MultipleChoiceQuestionDto(q as unknown as MultipleChoiceQuestionDto);
-                          } else if (isFillInBlank) {
-                              return new FillInBlankQuestionDto(q as unknown as FillInBlankQuestionDto);
-                          } else if (isFillInBlankChoice) {
-                              return new FillInBlankChoiceQuestionDto(q as unknown as FillInBlankChoiceQuestionDto);
-                          } else {
-                              return new FlipCardQuestionDto(q as unknown as FlipCardQuestionDto);
-                          }
-                      })
-                    : [],
-            );
+            const questions = entity.questionAnswers?.length
+                ? entity.questionAnswers.map((q) => {
+                      if (isMultipleChoice) {
+                          return new MultipleChoiceQuestionDto(q as unknown as MultipleChoiceQuestionDto);
+                      } else if (isFillInBlank) {
+                          return new FillInBlankQuestionDto(q as unknown as FillInBlankQuestionDto);
+                      } else if (isFillInBlankChoice) {
+                          return new FillInBlankChoiceQuestionDto(q as unknown as FillInBlankChoiceQuestionDto);
+                      } else {
+                          return new FlipCardQuestionDto(q as unknown as FlipCardQuestionDto);
+                      }
+                  })
+                : [];
+            // #67: these types are paired with the saved questions by position, so they keep the saved order. Shuffling happens once, when the questions are saved.
+            this.questionAnswers = isMultipleChoice || isFillInBlank || isFillInBlankChoice ? questions : shuffleArray(questions);
         }
     }
 }

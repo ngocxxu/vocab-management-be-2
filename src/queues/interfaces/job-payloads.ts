@@ -56,6 +56,8 @@ export interface FillInBlankEvaluationJobData extends VocabTrainerJobMetadata {
     countsAsAttempt?: boolean;
     /** The submit time, ISO. A retry that finds this time already on the trainer is a no-op. Absent on older jobs: the job time. */
     submittedAt?: string;
+    /** An admin regrade of a graded submit (#67): the answers are graded again and only the results are replaced. No Pass, streak, reminder or mastery change. */
+    adminRegrade?: boolean;
     evaluations: Array<{
         vocab: VocabWithTextTargets;
         userAnswer: string;
@@ -64,6 +66,8 @@ export interface FillInBlankEvaluationJobData extends VocabTrainerJobMetadata {
         vocabId: string;
         /** Question text for display only. Copied to the stored result, never sent to the grader (#17). */
         content?: string | null;
+        /** The question as the server saved it at generation (#67). Sent to the grader, so it is never the client's text. Absent on older jobs. */
+        questionText?: string | null;
     }>;
     answerSubmissions: Array<{
         userAnswer: string;

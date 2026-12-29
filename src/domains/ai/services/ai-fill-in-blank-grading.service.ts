@@ -55,11 +55,22 @@ export function resolveIsCorrect(item: GradingItem, isLatinScript: boolean): boo
 
 type GradeResult = { isCorrect: boolean; explanation?: string };
 
+/** The answer the learner should give: every target word for textSource, the source word for textTarget (#26). */
+function expectedAnswerOf(evaluation: GradingEvaluation): string {
+    const vocab = evaluation.vocab as unknown as VocabForTextTargets;
+    if (evaluation.questionType === 'textSource') {
+        return (vocab.textTargets ?? []).map((tt: TextTargetRecord) => tt.textTarget).join(', ');
+    }
+    return vocab.textSource;
+}
+
 type GradingEvaluation = {
     vocab: VocabWithTextTargets;
     userAnswer: string;
     systemAnswer: string;
     questionType: 'textSource' | 'textTarget';
+    /** The question as the server saved it (#67). The grader reads this, so the model judges the question the learner saw. */
+    questionText?: string | null;
 };
 
 @Injectable()
@@ -80,6 +91,7 @@ export class AiFillInBlankGradingService {
             userAnswer: string;
             systemAnswer: string;
             questionType: 'textSource' | 'textTarget';
+            questionText?: string | null;
         }>,
         userId?: string,
         locale: AppLocale = DEFAULT_APP_LOCALE,
@@ -184,10 +196,12 @@ export class AiFillInBlankGradingService {
             const targetTexts = textTargets.map((tt: TextTargetRecord) => tt.textTarget).join(', ');
             const sourceLanguageName = await this.languageNameService.getLanguageName(vocab.sourceLanguageCode);
             const targetLanguageName = await this.languageNameService.getLanguageName(vocab.targetLanguageCode);
+            // #67: the question the learner saw, as the server saved it. Older jobs without it use the wording built here.
             const questionContext =
-                evaluationItem.questionType === 'textSource'
+                evaluationItem.questionText ??
+                (evaluationItem.questionType === 'textSource'
                     ? `What is the translation of "${vocab.textSource}" in ${targetLanguageName}?`
-                    : `What is the translation of "${evaluationItem.systemAnswer}" in ${sourceLanguageName}?`;
+                    : `What is the translation of "${evaluationItem.systemAnswer}" in ${sourceLanguageName}?`);
             const correctAnswer = evaluationItem.questionType === 'textSource' ? targetTexts : vocab.textSource;
             const answerLanguageCode = evaluationItem.questionType === 'textSource' ? vocab.targetLanguageCode : vocab.sourceLanguageCode;
             const scriptStrictness = this.latinScriptLanguageCodes.has(answerLanguageCode) ? 'LENIENT' : 'STRICT';
@@ -272,10 +286,15 @@ Explanation must be in ${explanationLanguage}, short and encouraging. When the a
         const elapsedMs = Date.now() - startedAt;
         const batchResponse = unwrapItems(parseJsonOrThrow<unknown>(text), isGradingItem);
         // The first item with this answerIndex wins. A missing item stays null, so the reply is not logged as a success.
-        const grades = items.map((_, localIdx): GradeResult | null => {
+        const grades = items.map((evaluationItem, localIdx): GradeResult | null => {
             const responseItem = batchResponse.find((item) => item.answerIndex === localIdx);
             if (!responseItem) return null;
-            return { isCorrect: resolveIsCorrect(responseItem, isLatinScript[localIdx]), explanation: responseItem.explanation ?? undefined };
+            const isCorrect = resolveIsCorrect(responseItem, isLatinScript[localIdx]);
+            // #26: the code can overrule the model's CORRECT. The model's explanation then praises a wrong answer, so show the correct answer instead.
+            if (isCorrect !== responseItem.isCorrect) {
+                return { isCorrect, explanation: `${appMessage('correctAnswerLabel', locale)}: "${expectedAnswerOf(evaluationItem)}"` };
+            }
+            return { isCorrect, explanation: responseItem.explanation ?? undefined };
         });
 
         if (grades.every((grade) => grade !== null)) {

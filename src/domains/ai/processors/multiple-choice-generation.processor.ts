@@ -7,6 +7,7 @@ import type { Job } from 'bull';
 import { NotificationGateway } from '../../platform/events/gateway/notification.gateway';
 import { EReminderType } from '../../reminder/utils';
 import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
+import { shuffleArray } from '../../vocab-trainer/utils';
 import { AiJobDispatcherService, type JobRef } from '../services/ai-job-dispatcher.service';
 import { AiService } from '../services/ai.service';
 import { VocabTrainerJobLockService } from '../services/vocab-trainer-job-lock.service';
@@ -60,13 +61,16 @@ export class MultipleChoiceGenerationProcessor {
                 },
             });
 
+            // #67: shuffled once, here. The order saved is the order the learner sees and the submit pairs against.
+            const orderedQuestions = shuffleArray(questions);
+
             // Under the trainer lock, and the cancel check runs inside it: a cancel cannot land between the check and the save.
             await this.dispatcher.runGuardedWrite(jobId, vocabTrainerId, async (tx) =>
                 this.vocabTrainerRepository.updateVocabTrainerFields(
                     vocabTrainerId,
                     {
                         questionsGeneratedAt: new Date(),
-                        questionAnswers: questions.map((question) => ({
+                        questionAnswers: orderedQuestions.map((question) => ({
                             correctAnswer: question.correctAnswer,
                             type: question.type,
                             content: question.content,
@@ -81,7 +85,7 @@ export class MultipleChoiceGenerationProcessor {
             );
 
             // Also stored by Bull as the job's return value, which the job-status endpoint serves.
-            const completed = { questions };
+            const completed = { questions: orderedQuestions };
             this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'completed', completed);
             await this.dispatcher.finishJob(ref);
 

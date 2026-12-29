@@ -32,6 +32,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
     let attempt: VocabTrainerAttemptService;
     let aiService: { evaluateAllFillInBlankAnswers: jest.Mock };
     let gateway: { emitFillInBlankEvaluationProgress: jest.Mock };
+    let notifications: { notifyGraded: jest.Mock; notifyFailed: jest.Mock; notifyRegraded: jest.Mock };
     let user: { id: string; email: string; firstName: string; lastName: string };
     let trainerId: string;
     let words: string[];
@@ -41,6 +42,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
     const logger = { error: jest.fn(), warn: jest.fn(), info: jest.fn() };
 
     const correctAnswers = () => words.map(() => ({ isCorrect: true, explanation: 'ok' }));
+    const wrongAnswers = () => words.map(() => ({ isCorrect: false, explanation: 'no' }));
 
     const jobFor = (data: Record<string, unknown> = {}) => ({
         id: jobId,
@@ -86,6 +88,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
         );
         aiService = { evaluateAllFillInBlankAnswers: jest.fn() };
         gateway = { emitFillInBlankEvaluationProgress: jest.fn() };
+        notifications = { notifyGraded: jest.fn(), notifyFailed: jest.fn(), notifyRegraded: jest.fn() };
         processor = new FillInBlankEvaluationProcessor(
             logger as never,
             aiService as never,
@@ -95,7 +98,7 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
             { findById: (id: string) => ({ id, email: user.email, firstName: user.firstName, lastName: user.lastName }) } as never,
             { updateMastery: jest.fn().mockResolvedValue(undefined) } as never,
             attempt,
-            { notifyGraded: jest.fn(), notifyFailed: jest.fn() } as never,
+            notifications as never,
             lockReleasingDispatcher(lock),
         );
     });
@@ -298,6 +301,159 @@ describeWithDb('Fill-in-blank evaluation counts one Pass (real Postgres and Redi
         expect(await prisma.vocabTrainerResult.count({ where: { vocabTrainerId: trainerId } })).toBe(0);
         expect((await trainerRow()).reminderRepeat).toBe(0);
         expect((await attemptRow()).gradingStatus).toBe('grading');
+    });
+
+    describe('admin regrade of a graded submit replaces the results; the Pass moves only when the verdict flips', () => {
+        // The submit was applied and counted once. An admin flagged it, and the regrade claim has taken it.
+        const applyAsCounted = async () =>
+            prisma.vocabTrainer.update({
+                where: { id: trainerId },
+                data: { lastExamSubmittedAt: new Date(SUBMITTED_AT), reminderRepeat: 2, reminderFailStreak: 1, status: TrainerStatus.PASSED },
+            });
+        const seedOldResults = async () =>
+            prisma.vocabTrainerResult.createMany({
+                data: words.map((vocabId) => ({ vocabTrainerId: trainerId, vocabId, status: TrainerStatus.FAILED, userSelected: 'seed', systemSelected: 'seed' })),
+            });
+        const claimAdminRegrade = async () =>
+            prisma.vocabTrainerAttempt.create({
+                data: {
+                    trainerId,
+                    userId: user.id,
+                    kind: 'fill-in-blank',
+                    submittedAt: new Date(SUBMITTED_AT),
+                    countsAsAttempt: true,
+                    gradingStatus: 'grading',
+                    regradeCount: 0,
+                    answersSnapshot: {},
+                    gradingFlaggedAt: new Date(),
+                    gradingFlagReason: 'wrong key',
+                    gradingFlaggedByUserId: user.id,
+                    gradingAdminRegradedAt: new Date(),
+                },
+            });
+
+        test('the AI grades again, the result rows change, and the Pass, streak, submit time and reminders stay as they were', async () => {
+            // Arrange
+            await applyAsCounted();
+            await seedOldResults();
+            await claimAdminRegrade();
+            aiService.evaluateAllFillInBlankAnswers.mockResolvedValue(correctAnswers());
+
+            // Act
+            await processor.processFillInBlankEvaluation(jobFor({ adminRegrade: true }) as never);
+
+            // Assert: the stored answer key now says PASSED, and the old rows are gone
+            expect(aiService.evaluateAllFillInBlankAnswers).toHaveBeenCalledTimes(1);
+            expect(await prisma.vocabTrainerResult.count({ where: { vocabTrainerId: trainerId, status: TrainerStatus.PASSED } })).toBe(words.length);
+            expect(await prisma.vocabTrainerResult.count({ where: { vocabTrainerId: trainerId, userSelected: 'seed' } })).toBe(0);
+            expect(await attemptRow()).toMatchObject({ gradingStatus: 'graded' });
+            // Assert: nothing that counts a Pass moved
+            expect(await trainerRow()).toMatchObject({ reminderRepeat: 2, reminderFailStreak: 1, lastExamSubmittedAt: new Date(SUBMITTED_AT) });
+            expect(await prisma.reminderSchedule.count({ where: { entityId: trainerId } })).toBe(0);
+            expect(gateway.emitFillInBlankEvaluationProgress).toHaveBeenLastCalledWith(user.id, jobId, 'completed', expect.anything());
+            expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
+        });
+
+        test('a regrade that fails puts the graded submit back, keeps its old results, and tells the learner nothing failed', async () => {
+            // Arrange
+            await applyAsCounted();
+            await seedOldResults();
+            await claimAdminRegrade();
+            aiService.evaluateAllFillInBlankAnswers.mockRejectedValue(new Error('provider down'));
+
+            // Act
+            await expect(processor.processFillInBlankEvaluation({ ...jobFor({ adminRegrade: true }), attemptsMade: 2 } as never)).rejects.toThrow('provider down');
+
+            // Assert
+            expect(await attemptRow()).toMatchObject({ gradingStatus: 'graded', gradingAdminRegradedAt: null, gradingFlagReason: 'wrong key' });
+            expect(await prisma.vocabTrainerResult.count({ where: { vocabTrainerId: trainerId, userSelected: 'seed' } })).toBe(words.length);
+            expect(await trainerRow()).toMatchObject({ reminderRepeat: 2, reminderFailStreak: 1 });
+            expect(gateway.emitFillInBlankEvaluationProgress.mock.calls.some((call: unknown[]) => call[2] === 'failed')).toBe(false);
+            expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
+        });
+
+        // The verdict and Pass rules of a regrade (#67). The trainer row holds the verdict of the latest submit.
+        const setTrainer = async (data: { status: TrainerStatus; reminderRepeat: number }) =>
+            prisma.vocabTrainer.update({ where: { id: trainerId }, data: { lastExamSubmittedAt: new Date(SUBMITTED_AT), reminderFailStreak: 0, ...data } });
+
+        test('a flip from failed to passed adds one Pass, sets the verdict, and tells the learner once', async () => {
+            // Arrange
+            await setTrainer({ status: TrainerStatus.FAILED, reminderRepeat: 2 });
+            await seedOldResults();
+            await claimAdminRegrade();
+            aiService.evaluateAllFillInBlankAnswers.mockResolvedValue(correctAnswers());
+
+            // Act
+            await processor.processFillInBlankEvaluation(jobFor({ adminRegrade: true }) as never);
+
+            // Assert
+            expect(await trainerRow()).toMatchObject({ status: TrainerStatus.PASSED, reminderRepeat: 3, lastExamSubmittedAt: new Date(SUBMITTED_AT) });
+            expect(notifications.notifyRegraded).toHaveBeenCalledTimes(1);
+            expect(notifications.notifyRegraded).toHaveBeenCalledWith({ trainerId, userId: user.id, trainerName: 'Fill in', examType: 'fill-in-blank', passed: true });
+        });
+
+        test('a flip from passed to failed takes one Pass away, and never goes below zero', async () => {
+            // Arrange
+            await setTrainer({ status: TrainerStatus.PASSED, reminderRepeat: 0 });
+            await seedOldResults();
+            await claimAdminRegrade();
+            aiService.evaluateAllFillInBlankAnswers.mockResolvedValue(wrongAnswers());
+
+            // Act
+            await processor.processFillInBlankEvaluation(jobFor({ adminRegrade: true }) as never);
+
+            // Assert
+            expect(await trainerRow()).toMatchObject({ status: TrainerStatus.FAILED, reminderRepeat: 0 });
+            expect(notifications.notifyRegraded).toHaveBeenCalledWith(expect.objectContaining({ passed: false }));
+        });
+
+        test('a flip on a submit that did not count changes the verdict, but not the Pass count', async () => {
+            // Arrange
+            await setTrainer({ status: TrainerStatus.FAILED, reminderRepeat: 2 });
+            await seedOldResults();
+            await claimAdminRegrade();
+            aiService.evaluateAllFillInBlankAnswers.mockResolvedValue(correctAnswers());
+
+            // Act
+            await processor.processFillInBlankEvaluation(jobFor({ adminRegrade: true, countsAsAttempt: false }) as never);
+
+            // Assert
+            expect(await trainerRow()).toMatchObject({ status: TrainerStatus.PASSED, reminderRepeat: 2 });
+            expect(notifications.notifyRegraded).toHaveBeenCalledTimes(1);
+        });
+
+        test('a flip that would complete the trainer is not applied: results, Pass and verdict stay, and the submit goes back to graded', async () => {
+            // Arrange: one Pass short of the maximum (6). A pass from this regrade would complete the trainer.
+            await setTrainer({ status: TrainerStatus.FAILED, reminderRepeat: 5 });
+            await seedOldResults();
+            await claimAdminRegrade();
+            aiService.evaluateAllFillInBlankAnswers.mockResolvedValue(correctAnswers());
+
+            // Act
+            await processor.processFillInBlankEvaluation(jobFor({ adminRegrade: true }) as never);
+
+            // Assert
+            expect(await trainerRow()).toMatchObject({ status: TrainerStatus.FAILED, reminderRepeat: 5 });
+            expect(await prisma.vocabTrainerResult.count({ where: { vocabTrainerId: trainerId, userSelected: 'seed' } })).toBe(words.length);
+            expect(await attemptRow()).toMatchObject({ gradingStatus: 'graded', gradingAdminRegradedAt: null, gradingFlagReason: 'wrong key' });
+            expect(notifications.notifyRegraded).not.toHaveBeenCalled();
+            expect(await lock.getActiveJob({ trainerId, jobType: 'fill-in-blank' })).toBeNull();
+        });
+
+        test('a regrade that keeps the verdict changes no Pass and tells the learner nothing', async () => {
+            // Arrange
+            await setTrainer({ status: TrainerStatus.PASSED, reminderRepeat: 2 });
+            await seedOldResults();
+            await claimAdminRegrade();
+            aiService.evaluateAllFillInBlankAnswers.mockResolvedValue(correctAnswers());
+
+            // Act
+            await processor.processFillInBlankEvaluation(jobFor({ adminRegrade: true }) as never);
+
+            // Assert
+            expect(await trainerRow()).toMatchObject({ status: TrainerStatus.PASSED, reminderRepeat: 2 });
+            expect(notifications.notifyRegraded).not.toHaveBeenCalled();
+        });
     });
 });
 

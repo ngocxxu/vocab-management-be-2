@@ -35,7 +35,11 @@ import {
     buildVocabIdMap,
     EQuestionType,
     evaluateMultipleChoiceAnswers,
+    keepsSubmittedFillInBlank,
     pairFillInBlankAnswers,
+    pickAsksSource,
+    savedFillInBlankFits,
+    shuffleArray,
     StoredFillInBlankQuestion,
     toFillInBlankEvaluations,
     VocabTrainerWithTypedAnswers,
@@ -47,6 +51,7 @@ import { assertReminderSettings } from '../utils/pass-rules.util';
 import { isExamStale } from '../utils/saved-questions.util';
 import { buildTranslationAudioExam, type TranslationAudioExamPayload } from '../utils/translation-audio-exam.util';
 import { isWordsLocked } from '../utils/word-lock.util';
+import { ClassicSettingsService } from './classic-settings.service';
 import { FsrsDefaultsService } from './fsrs-defaults.service';
 import { VocabTrainerAttemptService } from './vocab-trainer-attempt.service';
 import { VocabTrainerReminderService } from './vocab-trainer-reminder.service';
@@ -83,6 +88,7 @@ export class VocabTrainerService {
         private readonly fsrsReminderService: FsrsReminderService,
         private readonly vocabTrainerAttempt: VocabTrainerAttemptService,
         private readonly vocabTrainerReminder: VocabTrainerReminderService,
+        private readonly classicSettingsService: ClassicSettingsService,
     ) {}
 
     /**
@@ -196,8 +202,10 @@ export class VocabTrainerService {
                 // Add jobId to trainer object for response
                 (trainer as VocabTrainer & { jobId?: string }).jobId = jobId;
             }
-        } else if (trainer.questionType === QuestionType.FILL_IN_THE_BLANK && (!trainer.questionAnswers?.length || isExamStale(trainer))) {
-            // The saved set is the answer key the submit checks against (#17). Build it when none is saved or it is stale. A fresh set is kept.
+        } else if (trainer.questionType === QuestionType.FILL_IN_THE_BLANK && (await this.needsFillInBlankBuild(trainer))) {
+            // The saved set is the answer key the submit checks against (#17). It is built again when it is missing, or when it is not kept (see needsFillInBlankBuild).
+            // The user's Classic setting decides the direction of each question. MIXED draws it per question, as before.
+            const { fillInBlankDirection } = await this.classicSettingsService.getSettings(trainer.userId);
             const fillInBlankQuestions: Array<{
                 correctAnswer: string;
                 type: 'textSource' | 'textTarget';
@@ -216,7 +224,7 @@ export class VocabTrainerService {
                     return;
                 }
 
-                const isAskingSource = Math.random() < 0.5;
+                const isAskingSource = pickAsksSource(fillInBlankDirection);
                 const randomTargetIndex = Math.floor(Math.random() * vocab.textTargets.length);
                 const selectedTarget = vocab.textTargets[randomTargetIndex];
 
@@ -237,11 +245,13 @@ export class VocabTrainerService {
                 }
             });
 
+            // #67: shuffled once, here. The saved order is the order the learner sees and the submit pairs against.
+            const orderedQuestions = shuffleArray(fillInBlankQuestions);
             // Saved before the learner answers, so the submit grades against the questions the learner saw.
             const questionsGeneratedAt = new Date();
-            await this.vocabTrainerRepository.updateVocabTrainerFields(trainer.id, { questionAnswers: fillInBlankQuestions, questionsGeneratedAt });
+            await this.vocabTrainerRepository.updateVocabTrainerFields(trainer.id, { questionAnswers: orderedQuestions, questionsGeneratedAt });
             // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-            trainer.questionAnswers = JSON.parse(JSON.stringify(fillInBlankQuestions));
+            trainer.questionAnswers = JSON.parse(JSON.stringify(orderedQuestions));
             trainer.questionsGeneratedAt = questionsGeneratedAt;
         } else if (trainer.questionType === QuestionType.FLIP_CARD) {
             const flipCardQuestions: FlipCardQuestion[] = [];
@@ -982,5 +992,29 @@ export class VocabTrainerService {
         }
         const vocabs = (trainer as VocabTrainer & { vocabAssignments: Array<{ vocab: VocabWithTextTargets }> }).vocabAssignments.map((a) => a.vocab);
         return buildTranslationAudioExam(vocabs, trainer.questionAnswers);
+    }
+
+    /**
+     * True when the saved fill-in-the-blank questions must be built again: none saved, submitted but not in the fill-in-the-blank
+     * shape, or not submitted and built for a different direction than the user's Classic setting now says. A submitted
+     * fill-in-the-blank set is kept as saved, whatever the setting says (Keep set). The setting is read only for an unsubmitted set.
+     */
+    private async needsFillInBlankBuild(trainer: VocabTrainer): Promise<boolean> {
+        if (!trainer.questionAnswers?.length) {
+            return true;
+        }
+
+        if (keepsSubmittedFillInBlank(trainer)) {
+            return false;
+        }
+
+        // Submitted, but not a fill-in-the-blank set (another question type, or broken): made again, as before.
+        if (isExamStale(trainer)) {
+            return true;
+        }
+
+        const { fillInBlankDirection } = await this.classicSettingsService.getSettings(trainer.userId);
+
+        return !savedFillInBlankFits(trainer.questionAnswers, fillInBlankDirection);
     }
 }

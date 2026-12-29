@@ -426,6 +426,10 @@ model VocabTrainerAttempt {
   regradeCount    Int          @default(0) @map("regrade_count") // Regrades used, 0 to 2
   resultSeenAt    DateTime?    @map("result_seen_at") @db.Timestamptz // Set once when the learner opens the graded result. Null until then, and after a new submit
   answersSnapshot Json         @map("answers_snapshot") // Question snapshot and the user's answers, enough to queue the job again
+  gradingFlaggedAt       DateTime? @map("grading_flagged_at") @db.Timestamptz // An admin flagged the graded result as wrong. Null when not flagged. A new submit clears it
+  gradingFlagReason      String?   @map("grading_flag_reason") // The admin's reason for the flag
+  gradingFlaggedByUserId String?   @map("grading_flagged_by_user_id") // The admin who flagged it
+  gradingAdminRegradedAt DateTime? @map("grading_admin_regraded_at") @db.Timestamptz // Set when the admin regrade of this flag starts; null again when it fails. One admin regrade per flag
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz
 

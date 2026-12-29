@@ -17,5 +17,8 @@ export * from './vocab-trainer-delete-bulk.input';
 export * from './fsrs-review.dto';
 export * from './clone-vocab-trainer.input';
 export * from './srs-settings.dto';
+export * from './classic-settings.dto';
 export * from './exam-job-status.dto';
 export * from './reminder-prompt.input';
+export * from './flag-grading.input';
+export * from './admin-grading-state.dto';

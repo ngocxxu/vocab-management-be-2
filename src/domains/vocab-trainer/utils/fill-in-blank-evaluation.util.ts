@@ -7,11 +7,13 @@ export interface FillInBlankAnswer {
     content?: string | null;
 }
 
-/** One graded answer of a fill-in-blank submit, as the evaluation job takes it. */
+/** One graded answer of a fill-in-blank submit, as the evaluation job takes it. `questionText` is the question the server saved (#67). */
 export interface FillInBlankEvaluationItem {
     answerSubmission: FillInBlankAnswer;
     vocab: VocabWithTextTargets;
     answerType: 'textSource' | 'textTarget';
+    /** Absent on items built by hand (older callers): the grader then uses the wording it builds itself. */
+    questionText?: string | null;
 }
 
 /** Trimmed question text. Null when the client sent none, or only spaces. */
@@ -39,7 +41,7 @@ export interface StoredFillInBlankQuestion {
 
 /**
  * Pairs each submitted answer with the stored question at the same position (#17). The stored question gives the answer key,
- * the answer type and the vocab. The client's systemAnswer is never read. `unmatched` counts questions whose vocab is no longer assigned.
+ * the answer type, the vocab and the question text (#67). The client's systemAnswer is never read. `unmatched` counts questions whose vocab is no longer assigned.
  */
 export function pairFillInBlankAnswers(
     storedQuestions: StoredFillInBlankQuestion[],
@@ -60,7 +62,7 @@ export function pairFillInBlankAnswers(
             unmatched += 1;
             return;
         }
-        items.push({ answerSubmission: answers[index], vocab, answerType: question.type });
+        items.push({ answerSubmission: answers[index], vocab, answerType: question.type, questionText: question.content ?? null });
     });
 
     return { answerSubmissions: toAnswerSubmissions(answers), items, unmatched };
@@ -75,5 +77,6 @@ export function toFillInBlankEvaluations(items: FillInBlankEvaluationItem[]) {
         questionType: item.answerType,
         vocabId: item.vocab.id,
         content: toQuestionContent(item.answerSubmission.content),
+        questionText: item.questionText,
     }));
 }

@@ -132,7 +132,7 @@ Word-list rules (shared by create, edit and remove):
 GET /vocab-trainers/:id/exam
 → VocabTrainerService.findOneAndExam()
 → If MULTIPLE_CHOICE or FILL_IN_BLANK_CHOICE:
-    → If no questions, or the questions are stale (isExamStale: submitted after questionsGeneratedAt): clear questionAnswers
+    → If no questions, or the questions are stale (isExamStale: submitted after questionsGeneratedAt): clear questionAnswers (fill-in-the-blank is not covered: see below)
     → AiService.queueMultipleChoiceGeneration() / queueFillInBlankChoiceGeneration() → per-trainer lock → dispatcher → Bull
     → The processor saves questions and sets questionsGeneratedAt, so the next open does not build them again
     → returns trainer with jobId and state (running or queued); questions come via WebSocket
@@ -141,11 +141,12 @@ GET /vocab-trainers/:id/exam
     (no 409 for another trainer; the same trainer and type re-attaches to its running job)
 → If FILL_IN_THE_BLANK:
     → Build questions from vocab textSource/textTarget directly (no AI queue)
+    → Each question's direction follows the user's Classic setting (GET/PUT /classic-settings, ClassicSettingsService): SOURCE_TO_TARGET asks textSource, TARGET_TO_SOURCE asks textTarget, MIXED draws at random (utils/fill-in-blank-direction.util.ts). A saved set built for another direction is built again on the next exam load, but only while it is not submitted. MIXED keeps a set with both kinds, or a single question; a set of two or more questions that has only one kind is built again, but only while it is not submitted. A submitted fill-in-the-blank set is kept as saved, whatever the setting (Keep set: keepsSubmittedFillInBlank). A submitted set in another shape, or a broken one, is built again.
 → If TRANSLATION_AUDIO:
     → Build dialogue via AiService.generateDialogueForVocabs(), same stale rule as above (isExamStale)
     → returns trainer with dialogue, plus sourceWords (unique English textSource, in assignment order), and dialogueMarks (turnIndex, start, end, word; UTF-16 offsets into the line, end exclusive), and sourceLanguageCode (answer language) and targetLanguageCode (dialogue language), all from buildTranslationAudioExam (utils/translation-audio-exam.util.ts). The languages come from the first vocab, as in the dialogue prompt. Only this GET sets them; findOne does not load vocabs.
 
-List "Start Exam" button: shown when questions exist and are not stale (canOpenSavedQuestions → hasUsableQuestions).
+List "Start Exam" button: shown when questions exist and are not stale (canOpenSavedQuestions → hasUsableQuestions). A submitted fill-in-the-blank set always counts (Keep set).
 Helper: src/domains/vocab-trainer/utils/saved-questions.util.ts. It does not change lastExamSubmittedAt, which grading uses to stop double counts.
 ```
 

@@ -63,7 +63,7 @@ describeWithDb('VocabTrainerService FSRS enrollment (real Postgres)', () => {
         // Order: repository, AI, mastery, logger, FSRS repository, defaults, FSRS reminder, attempt, reminder settings.
         service = new VocabTrainerService(
             new VocabTrainerRepository(prisma),
-            unused,
+            { getActiveJobForTrainer: jest.fn().mockResolvedValue(null) } as never,
             unused,
             unused,
             new FsrsRepository(prisma),
@@ -71,6 +71,7 @@ describeWithDb('VocabTrainerService FSRS enrollment (real Postgres)', () => {
             reminders as never,
             unused,
             reminderSettings as never,
+            {} as never,
         );
         await prisma.$connect();
     });

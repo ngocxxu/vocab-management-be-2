@@ -47,6 +47,7 @@ function createFakes(ownedCount: number) {
         {} as never,
         {} as never,
         {} as never,
+        {} as never,
     );
 
     return { service, repo };

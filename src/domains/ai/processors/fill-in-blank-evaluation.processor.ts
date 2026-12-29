@@ -12,7 +12,7 @@ import { VocabMasteryService } from '../../vocab/services/vocab-mastery.service'
 import { VocabTrainerRepository } from '../../vocab-trainer/repositories';
 import { AttemptOutcome, VocabTrainerAttemptService } from '../../vocab-trainer/services/vocab-trainer-attempt.service';
 import { EQuestionType } from '../../vocab-trainer/utils';
-import { isAttemptApplied, isSupersededAttempt } from '../../vocab-trainer/utils/pass-rules.util';
+import { isAttemptApplied, isSupersededAttempt, regradePassChange } from '../../vocab-trainer/utils/pass-rules.util';
 import { AiJobDispatcherService, type JobRef } from '../services/ai-job-dispatcher.service';
 import { AiService } from '../services/ai.service';
 import { GradingNotificationService } from '../services/grading-notification.service';
@@ -31,9 +31,15 @@ type ResultData = { explanation?: string; content?: string | null };
 
 type ResultPayload = { status: TrainerStatus; userSelected: string; systemSelected: string; data?: ResultData };
 
-type CompletedPayload = { results: ResultPayload[]; trainerDeleted?: boolean; superseded?: boolean };
+type CompletedPayload = { results: ResultPayload[]; trainerDeleted?: boolean; superseded?: boolean; adminRegradeStopped?: boolean };
 
-type ApplyOutcome = { kind: 'deleted' } | { kind: 'already-applied' } | { kind: 'superseded' } | { kind: 'applied'; attempt: AttemptOutcome };
+type ApplyOutcome =
+    | { kind: 'deleted' }
+    | { kind: 'already-applied' }
+    | { kind: 'superseded' }
+    | { kind: 'admin-stop' }
+    | { kind: 'regraded'; verdictChanged: boolean; passed: boolean; trainerName: string }
+    | { kind: 'applied'; attempt: AttemptOutcome };
 
 @Injectable()
 @Processor(EReminderType.FILL_IN_BLANK_EVALUATION)
@@ -64,6 +70,8 @@ export class FillInBlankEvaluationProcessor {
         const attemptNumber = job.attemptsMade + 1;
         // The decision and the submit time were stored when the job was queued. This run applies them, it never decides again.
         const countsAsAttempt = job.data.countsAsAttempt ?? true;
+        // An admin regrade (#67) grades a submit that is already applied again: it replaces the results and counts nothing.
+        const adminRegrade = job.data.adminRegrade === true;
         const submittedAt = new Date(job.data.submittedAt ?? job.timestamp);
         const signal = this.dispatcher.beginRun(jobId);
 
@@ -84,7 +92,7 @@ export class FillInBlankEvaluationProcessor {
                 this.logger.warn(`Trainer ${vocabTrainerId} was deleted before fill-in-blank job ${jobId} ran`);
                 return this.complete(ref, { results: [], trainerDeleted: true });
             }
-            if (isAttemptApplied(current, submittedAt)) {
+            if (!adminRegrade && isAttemptApplied(current, submittedAt)) {
                 const stored = await this.vocabTrainerRepository.findResultsByTrainerId(vocabTrainerId);
                 return this.complete(ref, { results: stored.map((row) => this.toResultPayload(row)) });
             }
@@ -104,6 +112,7 @@ export class FillInBlankEvaluationProcessor {
                     userAnswer: evaluation.userAnswer,
                     systemAnswer: evaluation.systemAnswer,
                     questionType: evaluation.questionType,
+                    questionText: evaluation.questionText,
                 })),
                 userId,
                 job.data.locale,
@@ -152,7 +161,7 @@ export class FillInBlankEvaluationProcessor {
                 }
                 // Inside the row lock: a cancel that set its flag before this point stops the write (it rolls back).
                 await this.dispatcher.throwIfCancelled(jobId);
-                if (isAttemptApplied(trainer, submittedAt)) {
+                if (!adminRegrade && isAttemptApplied(trainer, submittedAt)) {
                     return { kind: 'already-applied' };
                 }
                 // Read under the trainer row lock, so a newer submit cannot land between this check and the write (#17).
@@ -161,8 +170,31 @@ export class FillInBlankEvaluationProcessor {
                     return { kind: 'superseded' };
                 }
 
+                // An admin regrade (#67) moves the Pass only when the verdict flips. A flip that would complete the trainer is not applied.
+                const passed = overallStatus === TrainerStatus.PASSED;
+                const regrade = adminRegrade
+                    ? regradePassChange({
+                          counts: countsAsAttempt,
+                          previousPassed: trainer.status === TrainerStatus.PASSED,
+                          passed,
+                          passes: trainer.reminderRepeat,
+                          maxRepeat: trainer.reminderMaxRepeat,
+                      })
+                    : null;
+                if (regrade?.completes) {
+                    return { kind: 'admin-stop' };
+                }
+
                 await this.vocabTrainerRepository.deleteVocabTrainerResults(vocabTrainerId, tx);
                 await this.vocabTrainerRepository.createVocabTrainerResultsMany(createResults, tx);
+                if (regrade) {
+                    // The streak, reminders and mastery were decided at the submit and stay as they were.
+                    await this.vocabTrainerRepository.markAttemptGraded(vocabTrainerId, userId, submittedAt, tx);
+                    if (regrade.verdictChanged) {
+                        await this.vocabTrainerRepository.updateVocabTrainerWithIncludes(vocabTrainerId, { status: overallStatus, reminderRepeat: regrade.passes }, tx);
+                    }
+                    return { kind: 'regraded', verdictChanged: regrade.verdictChanged, passed, trainerName: trainer.name };
+                }
                 const attempt = await this.vocabTrainerAttempt.applyAttemptTx(tx, {
                     trainer,
                     user,
@@ -189,6 +221,25 @@ export class FillInBlankEvaluationProcessor {
                 this.logger.warn(`Fill-in-blank job ${jobId} was superseded while it ran: nothing written, no Pass counted`);
                 return this.complete(ref, { results: [], superseded: true });
             }
+            if (outcome.kind === 'admin-stop') {
+                // A flip that would complete the trainer is not applied: nothing was written, and the submit goes back to graded.
+                this.logger.warn(`Admin regrade of trainer ${vocabTrainerId} not applied: its Pass would complete the trainer`);
+                await this.vocabTrainerRepository.restoreAttemptAfterAdminRegrade(vocabTrainerId, userId, submittedAt);
+                return this.complete(ref, { results: [], adminRegradeStopped: true });
+            }
+            if (outcome.kind === 'regraded') {
+                // An admin regrade: no mastery and no counting. The learner hears about it only when the verdict changed (#67).
+                if (outcome.verdictChanged) {
+                    await this.gradingNotifications.notifyRegraded({
+                        trainerId: vocabTrainerId,
+                        userId,
+                        trainerName: outcome.trainerName,
+                        examType: 'fill-in-blank',
+                        passed: outcome.passed,
+                    });
+                }
+                return this.complete(ref, completedResults);
+            }
 
             await this.recordMastery(createResults, userId);
             await this.vocabTrainerAttempt.afterCommit(outcome.attempt);
@@ -211,16 +262,26 @@ export class FillInBlankEvaluationProcessor {
                 // A stale job writes only when no other job holds the trainer's lock: that job owns the submit now (#17).
                 // A cancelled grading is marked failed too, so the user can grade it again. No failure event is sent for a cancel.
                 if (await mayRecordGradingFailure(error, async () => this.vocabTrainerJobLockService.getActiveJob(scope))) {
-                    const marked = await recordGradingFailure(
-                        async () => this.vocabTrainerRepository.markAttemptGradingFailed(vocabTrainerId, userId, submittedAt),
-                        this.logger,
-                        jobId,
-                    );
-                    if (marked && !cancelled) {
-                        await this.gradingNotifications.notifyFailed({ trainerId: vocabTrainerId, userId, examType: 'fill-in-blank' });
+                    if (adminRegrade) {
+                        // An admin regrade never fails the submit: the graded result stays, and the regrade can start again (#67).
+                        await recordGradingFailure(
+                            async () => this.vocabTrainerRepository.restoreAttemptAfterAdminRegrade(vocabTrainerId, userId, submittedAt),
+                            this.logger,
+                            jobId,
+                        );
+                    } else {
+                        const marked = await recordGradingFailure(
+                            async () => this.vocabTrainerRepository.markAttemptGradingFailed(vocabTrainerId, userId, submittedAt),
+                            this.logger,
+                            jobId,
+                        );
+                        if (marked && !cancelled) {
+                            await this.gradingNotifications.notifyFailed({ trainerId: vocabTrainerId, userId, examType: 'fill-in-blank' });
+                        }
                     }
                 }
-                if (!cancelled) {
+                // The learner's result is still the graded one, so an admin regrade sends the learner no failure event.
+                if (!cancelled && !adminRegrade) {
                     this.notificationGateway.emitFillInBlankEvaluationProgress(userId, jobId, 'failed', { error: errorMessage });
                 }
                 await this.dispatcher.finishJob(ref);

@@ -4,7 +4,7 @@ import { buildPrismaWhere } from '@/shared/utils/query-builder.util';
 import { Injectable } from '@nestjs/common';
 import { Prisma, QuestionType, TrainerMode, VocabTrainer, VocabTrainerAttempt, VocabTrainerResult } from '@prisma/client';
 import { VocabTrainerQueryParamsInput } from '../dto/vocab-trainer-query-params.input';
-import { AttemptKind, AttemptUndo, GRADING_STATUS, REGRADE_LIMIT } from '../utils/attempt-snapshot.util';
+import { ATTEMPT_KIND, AttemptKind, AttemptUndo, GRADING_STATUS, REGRADE_LIMIT } from '../utils/attempt-snapshot.util';
 
 /** The submit fields the trainer DTO shows. The answers snapshot is left out: list and detail reads do not need it. */
 const ATTEMPT_SUMMARY = { select: { submittedAt: true, gradingStatus: true, regradeCount: true, resultSeenAt: true } } as const;
@@ -365,7 +365,17 @@ export class VocabTrainerRepository extends BaseRepository {
     }): Promise<AttemptUndo> {
         const previous = await this.findAttemptByTrainerId(data.trainerId, data.userId);
         // A new submit starts unseen: the learner has not opened its result yet.
-        const record = { ...data, gradingStatus: GRADING_STATUS.GRADING, regradeCount: 0, resultSeenAt: null };
+        // A new submit also starts with no admin flag and no admin regrade (#67).
+        const record = {
+            ...data,
+            gradingStatus: GRADING_STATUS.GRADING,
+            regradeCount: 0,
+            resultSeenAt: null,
+            gradingFlaggedAt: null,
+            gradingFlagReason: null,
+            gradingFlaggedByUserId: null,
+            gradingAdminRegradedAt: null,
+        };
         await this.prisma.vocabTrainerAttempt.upsert({ where: { trainerId: data.trainerId }, create: record, update: record });
 
         return async () => {
@@ -438,6 +448,74 @@ export class VocabTrainerRepository extends BaseRepository {
                 });
             },
         };
+    }
+
+    /**
+     * Admin flag (#67): marks a graded fill-in-blank submit as wrongly graded. Returns 0 unless the submit is graded now.
+     * A new flag starts a new regrade, so it clears an earlier admin regrade.
+     */
+    public async flagAttemptGrading(trainerId: string, userId: string, data: { reason: string; flaggedByUserId: string; flaggedAt: Date }): Promise<number> {
+        const result = await this.prisma.vocabTrainerAttempt.updateMany({
+            where: { trainerId, userId, kind: ATTEMPT_KIND.FILL_IN_BLANK, gradingStatus: GRADING_STATUS.GRADED },
+            data: {
+                gradingFlaggedAt: data.flaggedAt,
+                gradingFlagReason: data.reason,
+                gradingFlaggedByUserId: data.flaggedByUserId,
+                gradingAdminRegradedAt: null,
+            },
+        });
+
+        return result.count;
+    }
+
+    /**
+     * Admin regrade (#67), first step under the user's job lock: a flagged graded submit becomes `grading`, and its one admin regrade
+     * is used, in one conditional update. Null when it cannot be regraded now. `rollback` gives both back when the job could not be queued.
+     */
+    public async claimAttemptAdminRegrade(trainerId: string, userId: string): Promise<{ attempt: VocabTrainerAttempt; rollback: () => Promise<void> } | null> {
+        const attempt = await this.findAttemptByTrainerId(trainerId, userId);
+        if (!attempt) {
+            return null;
+        }
+
+        const claimed = await this.prisma.vocabTrainerAttempt.updateMany({
+            where: {
+                trainerId,
+                userId,
+                kind: ATTEMPT_KIND.FILL_IN_BLANK,
+                submittedAt: attempt.submittedAt,
+                gradingStatus: GRADING_STATUS.GRADED,
+                gradingFlaggedAt: { not: null },
+                gradingAdminRegradedAt: null,
+            },
+            data: { gradingStatus: GRADING_STATUS.GRADING, gradingAdminRegradedAt: new Date() },
+        });
+        if (claimed.count === 0) {
+            return null;
+        }
+
+        return {
+            attempt,
+            rollback: async () => {
+                await this.prisma.vocabTrainerAttempt.updateMany({
+                    where: { trainerId, userId, submittedAt: attempt.submittedAt, gradingStatus: GRADING_STATUS.GRADING },
+                    data: { gradingStatus: GRADING_STATUS.GRADED, gradingAdminRegradedAt: null },
+                });
+            },
+        };
+    }
+
+    /**
+     * Admin regrade (#67) that failed: back to `graded` with the old results kept, and the regrade is free to start again.
+     * Only while it is `grading`, so a regrade that already wrote its results is never changed.
+     */
+    public async restoreAttemptAfterAdminRegrade(trainerId: string, userId: string, submittedAt: Date): Promise<number> {
+        const result = await this.prisma.vocabTrainerAttempt.updateMany({
+            where: { trainerId, userId, submittedAt, gradingStatus: GRADING_STATUS.GRADING },
+            data: { gradingStatus: GRADING_STATUS.GRADED, gradingAdminRegradedAt: null },
+        });
+
+        return result.count;
     }
 
     /** How many of these vocab ids belong to the user. The caller compares the count with the number of distinct ids it sent. */

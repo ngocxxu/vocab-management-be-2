@@ -35,7 +35,7 @@ export type AudioSnapshot = Pick<
 >;
 
 type RegradeBase = { vocabTrainerId: string; userId: string; submittedAt: string };
-export type RegradeFillInBlankPayload = RegradeBase & FillInBlankSnapshot & { countsAsAttempt: boolean };
+export type RegradeFillInBlankPayload = RegradeBase & FillInBlankSnapshot & { countsAsAttempt: boolean; adminRegrade?: boolean };
 export type RegradeAudioPayload = RegradeBase & AudioSnapshot & { countsAsAttempt: boolean };
 export type RegradePayload = RegradeFillInBlankPayload | RegradeAudioPayload;
 
