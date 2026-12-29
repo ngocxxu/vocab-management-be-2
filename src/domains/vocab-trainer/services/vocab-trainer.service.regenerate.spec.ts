@@ -93,3 +93,51 @@ describe('VocabTrainerService.findOneAndExam regenerates questions after a submi
         expect(repository.updateVocabTrainerFields).toHaveBeenCalledWith('trainer-1', { questionAnswers: [] });
     });
 });
+
+describe('VocabTrainerService.findOneAndExam saves typed fill-in-blank questions (the submit checks them)', () => {
+    const typedVocab = { id: 'v1', textSource: 'hello', sourceLanguageCode: 'en', targetLanguageCode: 'vi', textTargets: [{ textTarget: 'xin chao' }] };
+    const typedRow = (overrides: Record<string, unknown>) => trainerRow({ questionType: QuestionType.FILL_IN_THE_BLANK, vocabAssignments: [{ vocab: typedVocab }], ...overrides });
+
+    test('first exam load saves the questions it builds, so the submit has an answer key to check against', async () => {
+        // Arrange
+        const { service, repository } = setup(typedRow({ questionAnswers: [], lastExamSubmittedAt: null }));
+
+        // Act
+        await service.findOneAndExam('trainer-1', 'user-1');
+
+        // Assert
+        expect(repository.updateVocabTrainerFields).toHaveBeenCalledWith(
+            'trainer-1',
+            expect.objectContaining({
+                questionAnswers: [expect.objectContaining({ vocabId: 'v1', content: expect.any(String), correctAnswer: expect.any(String) })],
+                questionsGeneratedAt: expect.any(Date),
+            }),
+        );
+    });
+
+    test('a saved set that is still fresh is kept as it is, and is not drawn again on the next load', async () => {
+        // Arrange
+        const saved = [{ correctAnswer: 'xin chao', type: 'textTarget', content: 'What is "xin chao"?', vocabId: 'v1' }];
+        const row = typedRow({ questionAnswers: saved, lastExamSubmittedAt: null, questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z') });
+        const { service, repository } = setup(row);
+
+        // Act
+        await service.findOneAndExam('trainer-1', 'user-1');
+
+        // Assert
+        expect(repository.updateVocabTrainerFields).not.toHaveBeenCalled();
+        expect(row.questionAnswers).toEqual(saved);
+    });
+
+    test('after a submit, the saved set is stale: it is built again and saved', async () => {
+        // Arrange
+        const saved = [{ correctAnswer: 'xin chao', type: 'textTarget', content: 'What is "xin chao"?', vocabId: 'v1' }];
+        const { service, repository } = setup(typedRow({ questionAnswers: saved, questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z') }));
+
+        // Act
+        await service.findOneAndExam('trainer-1', 'user-1');
+
+        // Assert
+        expect(repository.updateVocabTrainerFields).toHaveBeenCalledWith('trainer-1', expect.objectContaining({ questionsGeneratedAt: expect.any(Date) }));
+    });
+});

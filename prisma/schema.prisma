@@ -424,6 +424,7 @@ model VocabTrainerAttempt {
   countsAsAttempt Boolean      @map("counts_as_attempt") // Decided at submit. A regrade reuses it and never re-checks the trainer
   gradingStatus   String       @map("grading_status") // 'grading' | 'graded' | 'grading_failed'
   regradeCount    Int          @default(0) @map("regrade_count") // Regrades used, 0 to 2
+  resultSeenAt    DateTime?    @map("result_seen_at") @db.Timestamptz // Set once when the learner opens the graded result. Null until then, and after a new submit
   answersSnapshot Json         @map("answers_snapshot") // Question snapshot and the user's answers, enough to queue the job again
   createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz
   updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz

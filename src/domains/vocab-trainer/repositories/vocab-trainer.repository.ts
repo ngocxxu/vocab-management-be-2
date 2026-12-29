@@ -7,7 +7,7 @@ import { VocabTrainerQueryParamsInput } from '../dto/vocab-trainer-query-params.
 import { AttemptKind, AttemptUndo, GRADING_STATUS, REGRADE_LIMIT } from '../utils/attempt-snapshot.util';
 
 /** The submit fields the trainer DTO shows. The answers snapshot is left out: list and detail reads do not need it. */
-const ATTEMPT_SUMMARY = { select: { submittedAt: true, gradingStatus: true, regradeCount: true } } as const;
+const ATTEMPT_SUMMARY = { select: { submittedAt: true, gradingStatus: true, regradeCount: true, resultSeenAt: true } } as const;
 
 /** The list read: each session's words and results, plus the attempt summary. */
 const TRAINER_LIST_INCLUDE = {
@@ -364,7 +364,8 @@ export class VocabTrainerRepository extends BaseRepository {
         answersSnapshot: Prisma.InputJsonValue;
     }): Promise<AttemptUndo> {
         const previous = await this.findAttemptByTrainerId(data.trainerId, data.userId);
-        const record = { ...data, gradingStatus: GRADING_STATUS.GRADING, regradeCount: 0 };
+        // A new submit starts unseen: the learner has not opened its result yet.
+        const record = { ...data, gradingStatus: GRADING_STATUS.GRADING, regradeCount: 0, resultSeenAt: null };
         await this.prisma.vocabTrainerAttempt.upsert({ where: { trainerId: data.trainerId }, create: record, update: record });
 
         return async () => {
@@ -380,6 +381,19 @@ export class VocabTrainerRepository extends BaseRepository {
     /** Marks the submit as graded, in the transaction that writes its results. Only the submit the job belongs to (same submit time). */
     public async markAttemptGraded(trainerId: string, userId: string, submittedAt: Date, tx?: Prisma.TransactionClient): Promise<number> {
         const result = await this.client(tx).vocabTrainerAttempt.updateMany({ where: { trainerId, userId, submittedAt }, data: { gradingStatus: GRADING_STATUS.GRADED } });
+
+        return result.count;
+    }
+
+    /**
+     * Stamps the graded submit as seen by the learner. Only a graded submit, and only the first time: a stamp is never moved.
+     * Returns 0 when there is nothing to stamp (not graded yet, already seen, or not this user's trainer).
+     */
+    public async markAttemptResultSeen(trainerId: string, userId: string): Promise<number> {
+        const result = await this.prisma.vocabTrainerAttempt.updateMany({
+            where: { trainerId, userId, gradingStatus: GRADING_STATUS.GRADED, resultSeenAt: null },
+            data: { resultSeenAt: new Date() },
+        });
 
         return result.count;
     }
