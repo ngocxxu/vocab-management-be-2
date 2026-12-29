@@ -569,6 +569,8 @@ model User {
   isActive               Boolean                 @default(true) @map("is_active")
   /// Per-user off-switch for the public MCP endpoint, on by default. The plan decides who may use MCP (GUEST is blocked in the MCP guard); an admin turns this off to cut one user. Checked on every MCP request (#21).
   mcpAccess              Boolean                 @default(true) @map("mcp_access")
+  /// UI language the user picked (en or vi). Null until they choose one; the web app keeps a cookie copy.
+  locale                 String?                 @map("locale") @db.VarChar(5)
   emailConfirmed         Boolean                 @default(false) @map("email_confirmed")
   identities             UserIdentity[]
   linkNonces             LinkNonce[]
