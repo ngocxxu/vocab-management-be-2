@@ -577,13 +577,13 @@ describeWithDb('FsrsReminderService (real Postgres)', () => {
 
             // Assert
             expect(done?.status).toBe('SENT');
-            // FSRS reminders go out without an idempotency key.
+            // Every reminder, FSRS included, uses its schedule id as the idempotency key.
             expect(emailService.sendReminderEmail).toHaveBeenCalledWith(
                 email,
                 'Vocab Trainer',
                 TEMPLATE,
                 expect.objectContaining({ trainerName: 'Exam words', reviewCount: 0, newCount: 2 }),
-                undefined,
+                row.id,
             );
             const pending = await rowsOf('PENDING');
             expect(pending).toHaveLength(1);

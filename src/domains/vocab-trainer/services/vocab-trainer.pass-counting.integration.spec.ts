@@ -113,6 +113,11 @@ describeWithDb('Pass counting (real Postgres and Redis)', () => {
             { name: `Trainer ${randomUUID()}`, status: TrainerStatus.PENDING, questionType: QuestionType.MULTIPLE_CHOICE, vocabAssignmentIds: words, ...overrides } as never,
             user.id,
         );
+        // A submit is graded against the stored questions (the answer key). The AI job writes them; this fixture writes them directly.
+        await prisma.vocabTrainer.update({
+            where: { id: dto.id },
+            data: { questionAnswers: words.map((word) => ({ correctAnswer: word, vocabId: word })) } as never,
+        });
 
         return dto.id;
     };

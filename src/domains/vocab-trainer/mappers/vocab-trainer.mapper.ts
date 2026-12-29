@@ -1,8 +1,8 @@
 import type { TranslationAudioExamPayload } from '../utils/translation-audio-exam.util';
 import type { TrainerQueueState } from '@/domains/ai/dto/active-vocab-trainer-job.dto';
 import { PaginationDto } from '@/shared/dto';
-import { Prisma, QuestionType, TrainerMode, TrainerStatus, VocabTrainer } from '@prisma/client';
-import { UpdateVocabTrainerInput, VocabTrainerDto, VocabTrainerInput } from '../dto';
+import { Prisma, QuestionType, TrainerMode, TrainerStatus, VocabTrainer, VocabTrainerAttempt } from '@prisma/client';
+import { AdminGradingStateDto, UpdateVocabTrainerInput, VocabTrainerDto, VocabTrainerInput } from '../dto';
 
 /** The fields an update may change. Status, Passes and the last-remind time are not here: only an exam changes them (#42). */
 export type VocabTrainerScalarPatch = {
@@ -111,5 +111,10 @@ export class VocabTrainerMapper {
 
     public toPaginated(items: VocabTrainerDto[], totalItems: number, page: number, pageSize: number): PaginationDto<VocabTrainerDto> {
         return new PaginationDto<VocabTrainerDto>(items, totalItems, page, pageSize);
+    }
+
+    /** The admin view of a submit's grading state (#67). `jobId` is set when the call started a regrade. */
+    public toAdminGradingState(attempt: VocabTrainerAttempt, jobId?: string): AdminGradingStateDto {
+        return new AdminGradingStateDto(attempt, jobId);
     }
 }
