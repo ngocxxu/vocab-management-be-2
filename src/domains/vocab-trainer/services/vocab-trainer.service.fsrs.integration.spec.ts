@@ -71,6 +71,7 @@ describeWithDb('VocabTrainerService FSRS enrollment (real Postgres)', () => {
             reminders as never,
             unused,
             reminderSettings as never,
+            {} as never,
         );
         await prisma.$connect();
     });

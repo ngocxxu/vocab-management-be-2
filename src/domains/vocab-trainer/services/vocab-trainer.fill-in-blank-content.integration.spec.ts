@@ -110,6 +110,7 @@ describeWithDb('Fill-in-blank question text is stored for display only (#17, rea
             fsrsReminder as never,
             attempt,
             reminderSettings,
+            {} as never,
         );
 
         aiService = { evaluateAllFillInBlankAnswers: jest.fn() };

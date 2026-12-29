@@ -63,6 +63,7 @@ function createFakes() {
         fsrsReminderService as never,
         {} as never,
         {} as never,
+        {} as never,
     );
 
     return { service, repo, aiService, fsrsRepository, fsrsReminderService };

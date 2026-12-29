@@ -104,6 +104,7 @@ export class FillInBlankEvaluationProcessor {
                     userAnswer: evaluation.userAnswer,
                     systemAnswer: evaluation.systemAnswer,
                     questionType: evaluation.questionType,
+                    questionText: evaluation.questionText,
                 })),
                 userId,
                 job.data.locale,

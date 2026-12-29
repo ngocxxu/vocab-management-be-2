@@ -39,6 +39,7 @@ const setup = (row: ReturnType<typeof trainerRow>) => {
         {} as never,
         {} as never,
         {} as never,
+        { getSettings: jest.fn().mockResolvedValue({ fillInBlankDirection: 'MIXED' }) } as never,
     );
 
     return { service, repository, aiService };
@@ -129,7 +130,7 @@ describe('VocabTrainerService.findOneAndExam saves typed fill-in-blank questions
         expect(row.questionAnswers).toEqual(saved);
     });
 
-    test('after a submit, the saved set is stale: it is built again and saved', async () => {
+    test('after a submit, the saved fill-in-the-blank set is kept as saved (Keep set)', async () => {
         // Arrange
         const saved = [{ correctAnswer: 'xin chao', type: 'textTarget', content: 'What is "xin chao"?', vocabId: 'v1' }];
         const { service, repository } = setup(typedRow({ questionAnswers: saved, questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z') }));
@@ -138,6 +139,6 @@ describe('VocabTrainerService.findOneAndExam saves typed fill-in-blank questions
         await service.findOneAndExam('trainer-1', 'user-1');
 
         // Assert
-        expect(repository.updateVocabTrainerFields).toHaveBeenCalledWith('trainer-1', expect.objectContaining({ questionsGeneratedAt: expect.any(Date) }));
+        expect(repository.updateVocabTrainerFields).not.toHaveBeenCalled();
     });
 });

@@ -160,6 +160,7 @@ describeWithDb('Pass counting (real Postgres and Redis)', () => {
             fsrsReminder as never,
             attemptService,
             reminderSettings,
+            {} as never,
         );
     });
 

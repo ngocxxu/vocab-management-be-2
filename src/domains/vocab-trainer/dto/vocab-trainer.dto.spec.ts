@@ -87,6 +87,40 @@ describe('VocabTrainerDto', () => {
             expect(dto.hasUsableQuestions).toBe(false);
         });
 
+        test('a submitted fill-in-the-blank set stays usable, so the list shows Start exam (Keep set)', () => {
+            // Arrange
+            const entity = {
+                ...baseEntity,
+                questionType: QuestionType.FILL_IN_THE_BLANK,
+                questionAnswers: [{ type: 'textSource', content: 'q', correctAnswer: 'a', vocabId: 'v1' }],
+                questionsGeneratedAt: new Date('2026-11-22T09:00:00.000Z'),
+                lastExamSubmittedAt: new Date('2026-11-23T10:00:00.000Z'),
+            } as unknown as VocabTrainer;
+
+            // Act
+            const dto = new VocabTrainerDto(entity);
+
+            // Assert
+            expect(dto.hasUsableQuestions).toBe(true);
+        });
+
+        test('a submitted fill-in-the-blank set in another shape is not usable, so the list shows Create test', () => {
+            // Arrange
+            const entity = {
+                ...baseEntity,
+                questionType: QuestionType.FILL_IN_THE_BLANK,
+                questionAnswers: [{ type: 'textSource', content: 'q', correctAnswer: 'a', options: [{ label: 'A', value: 'a' }] }],
+                questionsGeneratedAt: new Date('2026-11-22T09:00:00.000Z'),
+                lastExamSubmittedAt: new Date('2026-11-23T10:00:00.000Z'),
+            } as unknown as VocabTrainer;
+
+            // Act
+            const dto = new VocabTrainerDto(entity);
+
+            // Assert
+            expect(dto.hasUsableQuestions).toBe(false);
+        });
+
         test('saved questions made after the last submit are usable, so the list shows Start exam', () => {
             // Arrange
             const entity = {

@@ -126,6 +126,10 @@ _Avoid_: Question (that is the Classic trainer and the exam word)
 How a Card is asked. Recognise: the source text is shown and the target is the answer. Recall: the target is shown and the source is the answer. Both: a Card per Direction, so a word has two. Random: one Card per word, asked in Recognise or Recall at random.
 _Avoid_: Mode (that means Classic or FSRS), Type
 
+**Classic direction**:
+The setting of a User that picks how a Classic fill-in-the-blank question is asked: source to target, target to source, or mixed (a random direction for each question). It is kept on the account, not on a trainer, and is read when a Classic exam builds its questions. It is not a Card's Direction.
+_Avoid_: Direction (that means a Card's Direction), Mode, Question type
+
 **Pass**:
 A Classic trainer exam submission that scores at least 70%. A Pass is only worth one step toward completion if it is counted (see Pass count).
 _Avoid_: Success, Correct run

@@ -33,6 +33,7 @@ const setup = (row: ReturnType<typeof trainerRow>) => {
         {} as never,
         {} as never,
         {} as never,
+        {} as never,
     );
 
     return { service };

@@ -64,6 +64,8 @@ export interface FillInBlankEvaluationJobData extends VocabTrainerJobMetadata {
         vocabId: string;
         /** Question text for display only. Copied to the stored result, never sent to the grader (#17). */
         content?: string | null;
+        /** The question as the server saved it at generation (#67). Sent to the grader, so it is never the client's text. Absent on older jobs. */
+        questionText?: string | null;
     }>;
     answerSubmissions: Array<{
         userAnswer: string;
