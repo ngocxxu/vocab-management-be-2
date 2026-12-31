@@ -39,7 +39,7 @@ const setup = (row: ReturnType<typeof trainerRow>) => {
         {} as never,
         {} as never,
         {} as never,
-        { getSettings: jest.fn().mockResolvedValue({ fillInBlankDirection: 'MIXED' }) } as never,
+        { getSettings: jest.fn().mockResolvedValue({ direction: 'MIXED' }) } as never,
     );
 
     return { service, repository, aiService };

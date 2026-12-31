@@ -8,7 +8,7 @@ import { describeError } from '@/shared/utils/error-description.util';
 import type { AppLocale } from '@/shared/utils/locale.util';
 import { Injectable } from '@nestjs/common';
 import { ExamJobStatusDto } from '../../vocab-trainer/dto/exam-job-status.dto';
-import { VocabWithTextTargets } from '../../vocab-trainer/utils';
+import { FillInBlankDirection, VocabWithTextTargets } from '../../vocab-trainer/utils';
 import { AI_TASK } from '../constants/ai-task.constant';
 import { AiGenerationException } from '../exceptions';
 import { parseJsonOrThrow } from '../utils/ai-json.util';
@@ -59,15 +59,25 @@ export class AiService {
     /**
      * Generate multiple choice questions for vocabulary training
      */
-    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, runOptions: AiBatchRunOptions = {}): Promise<MultipleChoiceQuestion[]> {
-        return this.multipleChoiceService.generateMultipleChoiceQuestions(vocabList, userId, runOptions);
+    public async generateMultipleChoiceQuestions(
+        vocabList: VocabWithTextTargets[],
+        userId?: string,
+        runOptions: AiBatchRunOptions = {},
+        direction: FillInBlankDirection = 'MIXED',
+    ): Promise<MultipleChoiceQuestion[]> {
+        return this.multipleChoiceService.generateMultipleChoiceQuestions(vocabList, userId, runOptions, direction);
     }
 
     /**
      * Generate fill-in-the-blank (cloze) multiple choice questions for vocabulary training
      */
-    public async generateFillInBlankChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, runOptions: AiBatchRunOptions = {}): Promise<MultipleChoiceQuestion[]> {
-        return this.fillInBlankChoiceService.generateFillInBlankChoiceQuestions(vocabList, userId, runOptions);
+    public async generateFillInBlankChoiceQuestions(
+        vocabList: VocabWithTextTargets[],
+        userId?: string,
+        runOptions: AiBatchRunOptions = {},
+        direction: FillInBlankDirection = 'MIXED',
+    ): Promise<MultipleChoiceQuestion[]> {
+        return this.fillInBlankChoiceService.generateFillInBlankChoiceQuestions(vocabList, userId, runOptions, direction);
     }
 
     /**

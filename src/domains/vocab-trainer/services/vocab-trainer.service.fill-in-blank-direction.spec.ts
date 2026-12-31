@@ -38,7 +38,7 @@ const vocabById = (id: string) => {
     return item;
 };
 
-const setup = (settings: { fillInBlankDirection: string }, overrides: Record<string, unknown> = {}) => {
+const setup = (settings: { direction: string }, overrides: Record<string, unknown> = {}) => {
     const repository = {
         findByIdWithVocabs: jest.fn().mockResolvedValue({ ...unsavedTrainer(), ...overrides }),
         updateVocabTrainerFields: jest.fn().mockResolvedValue(unsavedTrainer()),
@@ -66,7 +66,7 @@ const setup = (settings: { fillInBlankDirection: string }, overrides: Record<str
 describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in the direction the user set', () => {
     test('SOURCE_TO_TARGET: every question asks the source word, and the answer is a translation of it', async () => {
         // Arrange
-        const { service, savedQuestions } = setup({ fillInBlankDirection: 'SOURCE_TO_TARGET' });
+        const { service, savedQuestions } = setup({ direction: 'SOURCE_TO_TARGET' });
 
         // Act
         await service.findOneAndExam('trainer-1', 'user-1');
@@ -83,7 +83,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
 
     test('TARGET_TO_SOURCE: every question asks a translation, and the answer is the source word', async () => {
         // Arrange
-        const { service, savedQuestions } = setup({ fillInBlankDirection: 'TARGET_TO_SOURCE' });
+        const { service, savedQuestions } = setup({ direction: 'TARGET_TO_SOURCE' });
 
         // Act
         await service.findOneAndExam('trainer-1', 'user-1');
@@ -102,7 +102,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
 
     test('MIXED: a draw below one half asks the source word for every question', async () => {
         // Arrange
-        const { service, savedQuestions } = setup({ fillInBlankDirection: 'MIXED' });
+        const { service, savedQuestions } = setup({ direction: 'MIXED' });
         const random = jest.spyOn(Math, 'random').mockReturnValue(0.2);
 
         try {
@@ -118,7 +118,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
 
     test('MIXED: a draw of one half or more asks the target word for every question', async () => {
         // Arrange
-        const { service, savedQuestions } = setup({ fillInBlankDirection: 'MIXED' });
+        const { service, savedQuestions } = setup({ direction: 'MIXED' });
         const random = jest.spyOn(Math, 'random').mockReturnValue(0.8);
 
         try {
@@ -138,7 +138,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
     ])('%s: a saved set built for the other direction is built again, not shown', async (direction, savedType, expectedType) => {
         // Arrange: a set saved by an earlier exam load, not submitted yet, so it is not stale
         const { service, repository, savedQuestions } = setup(
-            { fillInBlankDirection: direction },
+            { direction },
             {
                 questionAnswers: VOCABS.map((item) => ({ type: savedType, content: 'old', correctAnswer: 'old', vocabId: item.id })),
                 questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z'),
@@ -157,7 +157,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
     test('SOURCE_TO_TARGET: a saved set that already asks the source word is kept and not built again', async () => {
         // Arrange
         const { service, repository } = setup(
-            { fillInBlankDirection: 'SOURCE_TO_TARGET' },
+            { direction: 'SOURCE_TO_TARGET' },
             {
                 questionAnswers: VOCABS.map((item) => ({ type: 'textSource', content: 'kept', correctAnswer: 'kept', vocabId: item.id })),
                 questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z'),
@@ -174,7 +174,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
     test('MIXED keeps a saved set that has both kinds of question', async () => {
         // Arrange: one source question and two translation questions, made and not submitted
         const { service, repository } = setup(
-            { fillInBlankDirection: 'MIXED' },
+            { direction: 'MIXED' },
             {
                 questionAnswers: VOCABS.map((item, index) => ({ type: index === 0 ? 'textSource' : 'textTarget', content: 'kept', correctAnswer: 'kept', vocabId: item.id })),
                 questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z'),
@@ -191,7 +191,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
     test('MIXED rebuilds a saved set of one kind when the learner has not submitted it yet', async () => {
         // Arrange: every question asks a translation, and no exam was ever submitted
         const { service, repository, savedQuestions } = setup(
-            { fillInBlankDirection: 'MIXED' },
+            { direction: 'MIXED' },
             {
                 questionAnswers: VOCABS.map((item) => ({ type: 'textTarget', content: 'old', correctAnswer: 'old', vocabId: item.id })),
                 questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z'),
@@ -209,7 +209,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
     test('MIXED rebuilds a one-kind set made after the last submit, since that set is not submitted yet', async () => {
         // Arrange: an earlier exam was submitted, then this set was made
         const { service, repository } = setup(
-            { fillInBlankDirection: 'MIXED' },
+            { direction: 'MIXED' },
             {
                 questionAnswers: VOCABS.map((item) => ({ type: 'textSource', content: 'old', correctAnswer: 'old', vocabId: item.id })),
                 questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z'),
@@ -227,7 +227,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
     test('MIXED keeps a saved set of one question, since one question cannot have two kinds', async () => {
         // Arrange
         const { service, repository } = setup(
-            { fillInBlankDirection: 'MIXED' },
+            { direction: 'MIXED' },
             {
                 questionAnswers: [{ type: 'textTarget', content: 'kept', correctAnswer: 'kept', vocabId: VOCABS[0].id }],
                 questionsGeneratedAt: new Date('2026-12-20T09:00:00.000Z'),
@@ -243,7 +243,7 @@ describe('VocabTrainerService.findOneAndExam builds fill-in-blank questions in t
 
     test('reads the direction of the trainer owner when it builds the questions', async () => {
         // Arrange
-        const { service, classicSettingsService } = setup({ fillInBlankDirection: 'MIXED' });
+        const { service, classicSettingsService } = setup({ direction: 'MIXED' });
 
         // Act
         await service.findOneAndExam('trainer-1', 'user-1');
@@ -259,7 +259,7 @@ describe('Keep set: a submitted fill-in-the-blank set is served as saved on ever
 
     test.each(['SOURCE_TO_TARGET', 'TARGET_TO_SOURCE', 'MIXED'])('%s: a submitted set is not built again', async (direction) => {
         // Arrange: every question asks a translation. That is the wrong kind for SOURCE_TO_TARGET, and one kind for MIXED.
-        const { service, repository } = setup({ fillInBlankDirection: direction }, { questionAnswers: savedAs('textTarget'), ...submittedAt });
+        const { service, repository } = setup({ direction }, { questionAnswers: savedAs('textTarget'), ...submittedAt });
 
         // Act
         await service.findOneAndExam('trainer-1', 'user-1');
@@ -271,7 +271,7 @@ describe('Keep set: a submitted fill-in-the-blank set is served as saved on ever
     test('a submitted set whose generation time is missing (older row) is not built again', async () => {
         // Arrange
         const { service, repository } = setup(
-            { fillInBlankDirection: 'SOURCE_TO_TARGET' },
+            { direction: 'SOURCE_TO_TARGET' },
             { questionAnswers: savedAs('textSource'), lastExamSubmittedAt: submittedAt.lastExamSubmittedAt, questionsGeneratedAt: null },
         );
 
@@ -285,7 +285,7 @@ describe('Keep set: a submitted fill-in-the-blank set is served as saved on ever
     test('a submitted set of another shape (multiple choice, no vocabId) is still built again', async () => {
         // Arrange
         const multipleChoice = VOCABS.map(() => ({ type: 'textTarget', content: 'old', correctAnswer: 'old', options: [{ label: 'A', value: 'a' }] }));
-        const { service, repository } = setup({ fillInBlankDirection: 'MIXED' }, { questionAnswers: multipleChoice, ...submittedAt });
+        const { service, repository } = setup({ direction: 'MIXED' }, { questionAnswers: multipleChoice, ...submittedAt });
 
         // Act
         await service.findOneAndExam('trainer-1', 'user-1');
@@ -296,7 +296,7 @@ describe('Keep set: a submitted fill-in-the-blank set is served as saved on ever
 
     test('a submitted set with a broken item is still built again', async () => {
         // Arrange
-        const { service, repository } = setup({ fillInBlankDirection: 'MIXED' }, { questionAnswers: [null, ...savedAs('textSource')], ...submittedAt });
+        const { service, repository } = setup({ direction: 'MIXED' }, { questionAnswers: [null, ...savedAs('textSource')], ...submittedAt });
 
         // Act
         await service.findOneAndExam('trainer-1', 'user-1');

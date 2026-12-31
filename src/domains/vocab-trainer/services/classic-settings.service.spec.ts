@@ -26,25 +26,36 @@ describe('ClassicSettingsService', () => {
             const settings = await service.getSettings('u1');
 
             // Assert
-            expect(settings).toEqual({ fillInBlankDirection: 'MIXED' });
+            expect(settings).toEqual({ direction: 'MIXED' });
         });
 
-        test('returns the direction the user stored', async () => {
-            // Arrange
-            store.set('classic.settings', { fillInBlankDirection: 'TARGET_TO_SOURCE' });
+        test('reads a setting saved under the old field name, without a save', async () => {
+            // Arrange: the shape saved before the field was renamed to direction
+            store.set('classic.settings', { fillInBlankDirection: 'SOURCE_TO_TARGET' });
 
             // Act
             const settings = await service.getSettings('u1');
 
             // Assert
-            expect(settings).toEqual({ fillInBlankDirection: 'TARGET_TO_SOURCE' });
+            expect(settings).toEqual({ direction: 'SOURCE_TO_TARGET' });
+        });
+
+        test('returns the direction the user stored', async () => {
+            // Arrange
+            store.set('classic.settings', { direction: 'TARGET_TO_SOURCE' });
+
+            // Act
+            const settings = await service.getSettings('u1');
+
+            // Assert
+            expect(settings).toEqual({ direction: 'TARGET_TO_SOURCE' });
             expect(configService.getConfig).toHaveBeenCalledWith('u1', 'classic.settings');
         });
 
         test.each([
             ['a string', 'oops'],
-            ['an unknown direction', { fillInBlankDirection: 'SIDEWAYS' }],
-            ['an unknown key', { fillInBlankDirection: 'SOURCE_TO_TARGET', surprise: true }],
+            ['an unknown direction', { direction: 'SIDEWAYS' }],
+            ['an unknown key', { direction: 'SOURCE_TO_TARGET', surprise: true }],
         ])('a stored value that is %s is ignored: MIXED is used', async (_name, stored) => {
             // Arrange
             store.set('classic.settings', stored);
@@ -53,7 +64,7 @@ describe('ClassicSettingsService', () => {
             const settings = await service.getSettings('u1');
 
             // Assert
-            expect(settings).toEqual({ fillInBlankDirection: 'MIXED' });
+            expect(settings).toEqual({ direction: 'MIXED' });
         });
     });
 
@@ -63,8 +74,8 @@ describe('ClassicSettingsService', () => {
             const settings = await service.updateSettings('u1', 'SOURCE_TO_TARGET');
 
             // Assert
-            expect(configService.setUserConfig).toHaveBeenCalledWith('u1', 'classic.settings', { fillInBlankDirection: 'SOURCE_TO_TARGET' });
-            expect(settings).toEqual({ fillInBlankDirection: 'SOURCE_TO_TARGET' });
+            expect(configService.setUserConfig).toHaveBeenCalledWith('u1', 'classic.settings', { direction: 'SOURCE_TO_TARGET' });
+            expect(settings).toEqual({ direction: 'SOURCE_TO_TARGET' });
         });
 
         test('a later read returns the saved direction', async () => {
@@ -75,7 +86,7 @@ describe('ClassicSettingsService', () => {
             const settings = await service.getSettings('u1');
 
             // Assert
-            expect(settings).toEqual({ fillInBlankDirection: 'TARGET_TO_SOURCE' });
+            expect(settings).toEqual({ direction: 'TARGET_TO_SOURCE' });
         });
     });
 });

@@ -1,6 +1,6 @@
 import type { VocabTrainerQueueName } from '@/domains/ai/constants/vocab-trainer-job.constants';
 import type { VocabTrainerJobType } from '@/domains/ai/dto/active-vocab-trainer-job.dto';
-import type { VocabWithTextTargets } from '@/domains/vocab-trainer/utils';
+import type { FillInBlankDirection, VocabWithTextTargets } from '@/domains/vocab-trainer/utils';
 import type { AppLocale } from '@/shared/utils/locale.util';
 import type { TemplateData } from '@/shared/utils/type.util';
 
@@ -32,6 +32,8 @@ export interface MultipleChoiceGenerationJobData extends VocabTrainerJobMetadata
     vocabTrainerId: string;
     vocabList: VocabWithTextTargets[];
     userId: string;
+    /** The user's Classic setting when the job was queued. Absent on jobs queued before it existed: MIXED. */
+    direction?: FillInBlankDirection;
 }
 
 export interface DialogueGenerationJobData extends VocabTrainerJobMetadata {
@@ -47,6 +49,8 @@ export interface FillInBlankChoiceGenerationJobData extends VocabTrainerJobMetad
     vocabTrainerId: string;
     vocabList: VocabWithTextTargets[];
     userId: string;
+    /** The user's Classic setting when the job was queued. Absent on jobs queued before it existed: MIXED. */
+    direction?: FillInBlankDirection;
 }
 
 export interface FillInBlankEvaluationJobData extends VocabTrainerJobMetadata {
