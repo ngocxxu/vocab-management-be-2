@@ -10,3 +10,4 @@ export * from './word-lock.util';
 export * from './translation-audio-exam.util';
 export * from './classic-settings.schema';
 export * from './fill-in-blank-direction.util';
+export * from './choice-direction.util';

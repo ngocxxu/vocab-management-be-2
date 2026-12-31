@@ -1,7 +1,7 @@
 import type { AiCallOptions } from '../providers/ai-provider.interface';
 import { LoggerService, RedisService } from '@/shared';
 import { Injectable } from '@nestjs/common';
-import { VocabWithTextTargets } from '../../vocab-trainer/utils';
+import { askSourceFlags, clozeType, FillInBlankDirection, VocabWithTextTargets } from '../../vocab-trainer/utils';
 import { AI_TASK } from '../constants/ai-task.constant';
 import { AiGenerationException } from '../exceptions';
 import { AiBatchRunOptions, clearGenerationBatchCache, runAiBatches } from '../utils/ai-batch.util';
@@ -17,6 +17,8 @@ import { AiTaskRunner } from './ai-task-runner.service';
 type PreparedGapItem = {
     correctAnswer: string;
     languageName: string;
+    /** True when the sentence is in the source language and its answer is the source word. */
+    asksSource: boolean;
 };
 
 /**
@@ -36,10 +38,16 @@ export class AiFillInBlankChoiceService {
         private readonly redis: RedisService,
     ) {}
 
-    public async generateFillInBlankChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, runOptions: AiBatchRunOptions = {}): Promise<MultipleChoiceQuestion[]> {
+    /** `direction` is the user's Classic setting. MIXED is the setting's own default. */
+    public async generateFillInBlankChoiceQuestions(
+        vocabList: VocabWithTextTargets[],
+        userId?: string,
+        runOptions: AiBatchRunOptions = {},
+        direction: FillInBlankDirection = 'MIXED',
+    ): Promise<MultipleChoiceQuestion[]> {
         if (vocabList.length === 0) return [];
 
-        const preparedItems = await this.prepareVocabItems(vocabList);
+        const preparedItems = await this.prepareVocabItems(vocabList, direction);
         if (preparedItems.length === 0) {
             return [];
         }
@@ -71,16 +79,22 @@ export class AiFillInBlankChoiceService {
         return questions;
     }
 
-    private async prepareVocabItems(vocabList: VocabWithTextTargets[]): Promise<PreparedGapItem[]> {
+    private async prepareVocabItems(vocabList: VocabWithTextTargets[], direction: FillInBlankDirection): Promise<PreparedGapItem[]> {
         const vocabs = vocabList as unknown as VocabForTextTargets[];
+        const asksSource = askSourceFlags(vocabs.length, direction);
 
         return Promise.all(
-            vocabs.map(async (vocab) => {
-                const languageName = await this.languageNameService.getLanguageName(vocab.sourceLanguageCode);
+            vocabs.map(async (vocab, index) => {
+                const targets = vocab.textTargets ?? [];
+                // A word with no translation has no target-language answer, so its sentence stays in the source language.
+                const isSource = asksSource[index] || targets.length === 0;
+                const selectedTarget = targets[Math.floor(Math.random() * targets.length)];
+                const languageName = await this.languageNameService.getLanguageName(isSource ? vocab.sourceLanguageCode : vocab.targetLanguageCode);
 
                 return {
-                    correctAnswer: vocab.textSource,
+                    correctAnswer: isSource ? vocab.textSource : (selectedTarget?.textTarget ?? ''),
                     languageName,
+                    asksSource: isSource,
                 };
             }),
         );
@@ -139,7 +153,11 @@ Return JSON only. No prose. No markdown. No comments.
             provider.generateContent(prompt, userId, { json: true, ...options }),
         );
 
-        const batchResponse = unwrapItems(parseJsonOrThrow<unknown>(text), isAiChoiceItem);
+        // The stored type comes from the question this code asked, not from the AI's echo of the type.
+        const batchResponse = unwrapItems(parseJsonOrThrow<unknown>(text), isAiChoiceItem).map((item) => {
+            const prepared = vocabItems[item.vocabIndex];
+            return prepared ? { ...item, type: clozeType(prepared.asksSource) } : item;
+        });
         const { questions, droppedQuestions } = buildChoiceQuestions(batchResponse, vocabItems.length);
         droppedQuestions.forEach(({ vocabIndex, reason }) => {
             this.logger.warn(`Dropped choice question for vocabIndex ${vocabIndex}: ${reason}`);
@@ -148,7 +166,7 @@ Return JSON only. No prose. No markdown. No comments.
         return questions.map(
             (question): MultipleChoiceQuestion => ({
                 correctAnswer: question.correctAnswer,
-                type: 'textSource',
+                type: question.type as MultipleChoiceQuestion['type'],
                 content: question.content,
                 options: question.options,
             }),

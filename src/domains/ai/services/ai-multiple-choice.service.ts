@@ -1,7 +1,7 @@
 import type { AiCallOptions } from '../providers/ai-provider.interface';
 import { LoggerService, RedisService } from '@/shared';
 import { Injectable } from '@nestjs/common';
-import { VocabWithTextTargets } from '../../vocab-trainer/utils';
+import { askSourceFlags, FillInBlankDirection, multipleChoiceType, VocabWithTextTargets } from '../../vocab-trainer/utils';
 import { AI_TASK } from '../constants/ai-task.constant';
 import { AiGenerationException } from '../exceptions';
 import { AiBatchRunOptions, clearGenerationBatchCache, runAiBatches } from '../utils/ai-batch.util';
@@ -37,10 +37,16 @@ export class AiMultipleChoiceService {
         private readonly redis: RedisService,
     ) {}
 
-    public async generateMultipleChoiceQuestions(vocabList: VocabWithTextTargets[], userId?: string, runOptions: AiBatchRunOptions = {}): Promise<MultipleChoiceQuestion[]> {
+    /** `direction` is the user's Classic setting. MIXED is the setting's own default. */
+    public async generateMultipleChoiceQuestions(
+        vocabList: VocabWithTextTargets[],
+        userId?: string,
+        runOptions: AiBatchRunOptions = {},
+        direction: FillInBlankDirection = 'MIXED',
+    ): Promise<MultipleChoiceQuestion[]> {
         if (vocabList.length === 0) return [];
 
-        const preparedItems = await this.prepareVocabItems(vocabList);
+        const preparedItems = await this.prepareVocabItems(vocabList, direction);
         if (preparedItems.length === 0) {
             return [];
         }
@@ -72,21 +78,22 @@ export class AiMultipleChoiceService {
         return questions;
     }
 
-    private async prepareVocabItems(vocabList: VocabWithTextTargets[]): Promise<PreparedVocabItem[]> {
+    private async prepareVocabItems(vocabList: VocabWithTextTargets[], direction: FillInBlankDirection): Promise<PreparedVocabItem[]> {
         const vocabItems: Array<Omit<PreparedVocabItem, 'sourceLanguageName' | 'targetLanguageName' | 'correctAnswer' | 'content'>> = [];
-
-        vocabList.forEach((vocabAny, index) => {
+        const eligible = vocabList.flatMap((vocabAny, index) => {
             const vocab = vocabAny as unknown as VocabForTextTargets;
-            if (!vocab.textTargets || vocab.textTargets.length === 0) return;
+            return vocab.textTargets && vocab.textTargets.length > 0 ? [{ index, vocab }] : [];
+        });
+        const asksSource = askSourceFlags(eligible.length, direction);
 
-            const isAskingSource = Math.random() < AI_CONFIG.sourceQuestionProbability;
+        eligible.forEach(({ index, vocab }, position) => {
             const textTargets = vocab.textTargets ?? [];
             const selectedTarget = textTargets[Math.floor(Math.random() * textTargets.length)];
 
             vocabItems.push({
                 index,
                 vocab,
-                questionType: isAskingSource ? 'source' : 'target',
+                questionType: asksSource[position] ? 'source' : 'target',
                 selectedTarget: selectedTarget?.textTarget ?? '',
             });
         });
@@ -167,7 +174,11 @@ Return JSON only. No prose. No markdown. No comments.
             provider.generateContent(prompt, userId, { json: true, ...options }),
         );
 
-        const batchResponse = unwrapItems(this.parseReplyOrLog(text), isAiChoiceItem);
+        // The stored type comes from the question this code asked, not from the AI's echo of the type.
+        const batchResponse = unwrapItems(this.parseReplyOrLog(text), isAiChoiceItem).map((item) => {
+            const prepared = vocabItems[item.vocabIndex];
+            return prepared ? { ...item, type: multipleChoiceType(prepared.questionType === 'source') } : item;
+        });
         const { questions, droppedQuestions } = buildChoiceQuestions(batchResponse, vocabItems.length);
         droppedQuestions.forEach(({ vocabIndex, reason }) => {
             this.logger.warn(`Dropped multiple-choice question for vocabIndex ${vocabIndex}: ${reason}`);

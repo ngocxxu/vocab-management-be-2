@@ -1,4 +1,5 @@
 import type { AttemptUndo, RegradePayload } from '../../vocab-trainer/utils/attempt-snapshot.util';
+import type { FillInBlankDirection } from '../../vocab-trainer/utils/classic-settings.schema';
 import type { AppLocale } from '@/shared/utils/locale.util';
 
 export type { AttemptUndo } from '../../vocab-trainer/utils/attempt-snapshot.util';
@@ -41,6 +42,7 @@ export type QueueMultipleChoiceGenerationParams = QueueJobIdentity & {
     vocabTrainerId: string;
     vocabList: VocabWithTextTargets[];
     userId: string;
+    direction: FillInBlankDirection;
 };
 
 export type QueueDialogueGenerationParams = QueueJobIdentity & {
@@ -56,6 +58,7 @@ export type QueueFillInBlankChoiceGenerationParams = QueueJobIdentity & {
     vocabTrainerId: string;
     vocabList: VocabWithTextTargets[];
     userId: string;
+    direction: FillInBlankDirection;
 };
 
 /** Decided under the user's job lock, then stored in the job. The processor applies this, never decides again (#42). */

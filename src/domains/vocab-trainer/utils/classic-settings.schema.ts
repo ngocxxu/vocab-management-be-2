@@ -12,10 +12,18 @@ export const FILL_IN_BLANK_DIRECTIONS = ['SOURCE_TO_TARGET', 'TARGET_TO_SOURCE',
 export type FillInBlankDirection = (typeof FILL_IN_BLANK_DIRECTIONS)[number];
 
 export const classicSettingsSchema = z.strictObject({
+    direction: z.enum(FILL_IN_BLANK_DIRECTIONS),
+});
+
+/**
+ * The shape saved before the field was named `direction`. A user who never saved again still has it in Config, so it is read
+ * and turned into the current shape. The next save writes the current shape.
+ */
+export const legacyClassicSettingsSchema = z.strictObject({
     fillInBlankDirection: z.enum(FILL_IN_BLANK_DIRECTIONS),
 });
 
 export type ClassicSettings = z.infer<typeof classicSettingsSchema>;
 
 /** MIXED is how questions were always asked, so a user who never sets this sees no change. */
-export const SYSTEM_CLASSIC_SETTINGS: ClassicSettings = { fillInBlankDirection: 'MIXED' };
+export const SYSTEM_CLASSIC_SETTINGS: ClassicSettings = { direction: 'MIXED' };

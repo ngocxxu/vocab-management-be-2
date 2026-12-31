@@ -31,7 +31,7 @@ export class MultipleChoiceGenerationProcessor {
         concurrency: QUEUE_CONFIG[EReminderType.MULTIPLE_CHOICE_GENERATION].concurrency,
     })
     public async processMultipleChoiceGeneration(job: Job<MultipleChoiceGenerationJobData>): Promise<object> {
-        const { vocabTrainerId, vocabList, userId, lockToken } = job.data;
+        const { vocabTrainerId, vocabList, userId, lockToken, direction = 'MIXED' } = job.data;
         const jobId = String(job.id ?? '');
         const scope = { trainerId: vocabTrainerId, jobType: 'multiple-choice' as const };
         const ref: JobRef = { ...scope, userId, jobId, lockToken };
@@ -51,15 +51,20 @@ export class MultipleChoiceGenerationProcessor {
             this.notificationGateway.emitMultipleChoiceGenerationProgress(userId, jobId, 'generating');
 
             // No job-wide timeout: each batch has its own timeout inside the service. Each finished batch renews the lock and stores progress.
-            const questions = await this.aiService.generateMultipleChoiceQuestions(vocabList, userId, {
-                // Keyed by trainer and word set: a run after a failure reuses the finished batches, but not after a word change.
-                jobKey: `${vocabTrainerId}:${wordSetFingerprint(vocabList)}`,
-                signal,
-                isCancelled: async () => this.dispatcher.isCancelled(jobId),
-                onBatchDone: async (progress) => {
-                    await this.vocabTrainerJobLockService.refreshLock(scope, lockToken, job.attemptsMade, progress);
+            const questions = await this.aiService.generateMultipleChoiceQuestions(
+                vocabList,
+                userId,
+                {
+                    // Keyed by trainer, direction and word set: a run after a failure reuses the finished batches, but not after a word change or a new direction.
+                    jobKey: `${vocabTrainerId}:${direction}:${wordSetFingerprint(vocabList)}`,
+                    signal,
+                    isCancelled: async () => this.dispatcher.isCancelled(jobId),
+                    onBatchDone: async (progress) => {
+                        await this.vocabTrainerJobLockService.refreshLock(scope, lockToken, job.attemptsMade, progress);
+                    },
                 },
-            });
+                direction,
+            );
 
             // #67: shuffled once, here. The order saved is the order the learner sees and the submit pairs against.
             const orderedQuestions = shuffleArray(questions);

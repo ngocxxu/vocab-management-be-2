@@ -3,7 +3,6 @@ export interface AiServiceConfig {
     modelName: string;
     questionCount: number;
     passingScore: number;
-    sourceQuestionProbability: number;
     maxRetries: number;
     retryDelayMs: number;
     models?: readonly string[];

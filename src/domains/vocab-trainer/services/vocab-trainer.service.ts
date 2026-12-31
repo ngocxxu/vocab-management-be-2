@@ -35,9 +35,13 @@ import {
     buildVocabIdMap,
     EQuestionType,
     evaluateMultipleChoiceAnswers,
+    askSourceFlags,
+    clozeType,
     keepsSubmittedFillInBlank,
+    multipleChoiceType,
     pairFillInBlankAnswers,
     pickAsksSource,
+    savedChoiceFits,
     savedFillInBlankFits,
     shuffleArray,
     StoredFillInBlankQuestion,
@@ -142,10 +146,14 @@ export class VocabTrainerService {
                     vocabAssignments: Array<{ vocab: VocabWithTextTargets }>;
                 }
             ).vocabAssignments.map((vocabAssignment) => vocabAssignment.vocab);
+            const { direction } = await this.classicSettingsService.getSettings(trainer.userId);
 
             // Check if questions already exist
             const isQuestionAnswersExist = trainer.questionAnswers && Array.isArray(trainer.questionAnswers) && trainer.questionAnswers.length > 0;
-            const shouldRegenerateQuestions = isQuestionAnswersExist && isExamStale(trainer);
+            // A set made for another direction is made again, so the Classic setting applies (see savedChoiceFits).
+            const shouldRegenerateQuestions =
+                isQuestionAnswersExist &&
+                (isExamStale(trainer) || (Array.isArray(trainer.questionAnswers) && !savedChoiceFits(trainer.questionAnswers, direction, multipleChoiceType)));
 
             if (shouldRegenerateQuestions) {
                 await this.vocabTrainerRepository.updateVocabTrainerFields(trainer.id, {
@@ -161,6 +169,7 @@ export class VocabTrainerService {
                     vocabTrainerId: trainer.id,
                     vocabList: dataVocabAssignments,
                     userId: trainer.userId,
+                    direction,
                     jobType: 'multiple-choice',
                     queueName: 'multiple-choice-generation',
                 });
@@ -175,10 +184,13 @@ export class VocabTrainerService {
                     vocabAssignments: Array<{ vocab: VocabWithTextTargets }>;
                 }
             ).vocabAssignments.map((vocabAssignment) => vocabAssignment.vocab);
+            const { direction } = await this.classicSettingsService.getSettings(trainer.userId);
 
             // Check if questions already exist
             const isQuestionAnswersExist = trainer.questionAnswers && Array.isArray(trainer.questionAnswers) && trainer.questionAnswers.length > 0;
-            const shouldRegenerateQuestions = isQuestionAnswersExist && isExamStale(trainer);
+            // A set made for another direction is made again, so the Classic setting applies (see savedChoiceFits).
+            const shouldRegenerateQuestions =
+                isQuestionAnswersExist && (isExamStale(trainer) || (Array.isArray(trainer.questionAnswers) && !savedChoiceFits(trainer.questionAnswers, direction, clozeType)));
 
             if (shouldRegenerateQuestions) {
                 await this.vocabTrainerRepository.updateVocabTrainerFields(trainer.id, {
@@ -194,6 +206,7 @@ export class VocabTrainerService {
                     vocabTrainerId: trainer.id,
                     vocabList: dataVocabAssignments,
                     userId: trainer.userId,
+                    direction,
                     jobType: 'fill-in-blank-choice',
                     queueName: 'fill-in-blank-choice-generation',
                 });
@@ -205,7 +218,7 @@ export class VocabTrainerService {
         } else if (trainer.questionType === QuestionType.FILL_IN_THE_BLANK && (await this.needsFillInBlankBuild(trainer))) {
             // The saved set is the answer key the submit checks against (#17). It is built again when it is missing, or when it is not kept (see needsFillInBlankBuild).
             // The user's Classic setting decides the direction of each question. MIXED draws it per question, as before.
-            const { fillInBlankDirection } = await this.classicSettingsService.getSettings(trainer.userId);
+            const { direction } = await this.classicSettingsService.getSettings(trainer.userId);
             const fillInBlankQuestions: Array<{
                 correctAnswer: string;
                 type: 'textSource' | 'textTarget';
@@ -224,7 +237,7 @@ export class VocabTrainerService {
                     return;
                 }
 
-                const isAskingSource = pickAsksSource(fillInBlankDirection);
+                const isAskingSource = pickAsksSource(direction);
                 const randomTargetIndex = Math.floor(Math.random() * vocab.textTargets.length);
                 const selectedTarget = vocab.textTargets[randomTargetIndex];
 
@@ -255,16 +268,22 @@ export class VocabTrainerService {
             trainer.questionsGeneratedAt = questionsGeneratedAt;
         } else if (trainer.questionType === QuestionType.FLIP_CARD) {
             const flipCardQuestions: FlipCardQuestion[] = [];
-
-            (
+            const vocabAssignments = (
                 trainer as VocabTrainer & {
                     vocabAssignments: Array<{ vocab: VocabWithTextTargets }>;
                 }
-            ).vocabAssignments.forEach((assignment) => {
+            ).vocabAssignments;
+            // A Classic flip card follows the Classic setting. An FSRS trainer keeps its own rule: random, one half each.
+            const isSourceToTargetFlags =
+                trainer.mode === TrainerMode.CLASSIC
+                    ? askSourceFlags(vocabAssignments.length, (await this.classicSettingsService.getSettings(trainer.userId)).direction)
+                    : vocabAssignments.map(() => Math.random() < 0.5);
+
+            vocabAssignments.forEach((assignment, index) => {
                 const vocab = assignment.vocab;
 
-                // Randomly decide direction for this vocab (true = source->target, false = target->source)
-                const isSourceToTarget = Math.random() < 0.5;
+                // true = source->target, false = target->source
+                const isSourceToTarget = isSourceToTargetFlags[index];
 
                 // Extract all textTargets as array
                 const textTargetsArray = vocab.textTargets.map((tt) => tt.textTarget);
@@ -1013,8 +1032,8 @@ export class VocabTrainerService {
             return true;
         }
 
-        const { fillInBlankDirection } = await this.classicSettingsService.getSettings(trainer.userId);
+        const { direction } = await this.classicSettingsService.getSettings(trainer.userId);
 
-        return !savedFillInBlankFits(trainer.questionAnswers, fillInBlankDirection);
+        return !savedFillInBlankFits(trainer.questionAnswers, direction);
     }
 }
